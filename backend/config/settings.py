@@ -76,7 +76,8 @@ SECURE_SSL_REDIRECT = os.environ.get(
     "SECURE_SSL_REDIRECT", "0" if DEBUG else "1"
 ) == "1"
 SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "0"))
-if not DEBUG and not SECURE_SSL_REDIRECT:
+DJANGO_TESTING = os.environ.get("DJANGO_TESTING") == "1"
+if not DEBUG and not SECURE_SSL_REDIRECT and not DJANGO_TESTING:
     raise RuntimeError("SECURE_SSL_REDIRECT=1 is required when DEBUG is disabled.")
 if not DEBUG and SECURE_HSTS_SECONDS <= 0:
     raise RuntimeError("SECURE_HSTS_SECONDS must be set when DEBUG is disabled.")

@@ -1,30 +1,35 @@
 import math
 import re
 import uuid
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlparse
 
-from django.contrib.auth import authenticate, login as django_login, logout as django_logout
+from django.contrib.auth import authenticate
+from django.contrib.auth import login as django_login
+from django.contrib.auth import logout as django_logout
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Q
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_protect
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_POST
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import (api_view, permission_classes,
+                                       throttle_classes)
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
+
 from . import mpesa, verification
-from .models import (Booking, BookingMessage, Category, InAppNotification, Offering, Profile, Review,
-                     SandboxPayment)
-from .serializers import (BookingCreateSerializer, BookingMessageSerializer, BookingSerializer,
-                          CategorySerializer, InAppNotificationSerializer, MessageCreateSerializer,
-                          OfferingSerializer, ProfileSerializer, QuoteSerializer, RegisterSerializer,
+from .models import (Booking, BookingMessage, Category, InAppNotification,
+                     Offering, Profile, Review, SandboxPayment)
+from .serializers import (BookingCreateSerializer, BookingMessageSerializer,
+                          BookingSerializer, CategorySerializer,
+                          InAppNotificationSerializer, MessageCreateSerializer,
+                          OfferingSerializer, ProfileSerializer,
+                          QuoteSerializer, RegisterSerializer,
                           ReviewSerializer)
 
 

@@ -1,13 +1,15 @@
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
-from django.contrib.auth import get_user_model
+
 from django.contrib.admin.models import LogEntry
-from django.test import TestCase, override_settings
-from django.test import Client
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Booking, Category, InAppNotification, Offering, Profile, SandboxPayment
+
+from .models import (Booking, Category, InAppNotification, Offering, Profile,
+                     SandboxPayment)
 
 User = get_user_model()
 
