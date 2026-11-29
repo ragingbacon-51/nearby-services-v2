@@ -1,3 +1,4 @@
+import json
 import math
 import re
 import uuid
@@ -305,6 +306,12 @@ def booking_action(request, booking_id):
             item.status = Booking.Status.PAYMENT_DUE
             recipient = item.offering.provider.user
             notification_text = "The customer confirmed the work is complete."
+        elif (action == "close_unpaid" and is_provider and item.status == Booking.Status.PAYMENT_DUE
+              and getattr(getattr(item, "sandbox_payment", None), "status", SandboxPayment.Status.FAILED)
+              == SandboxPayment.Status.FAILED):
+            item.status = Booking.Status.CLOSED_NO_PAYMENT
+            recipient = item.customer
+            notification_text = "The provider closed this booking without payment."
         elif action == "dispute" and is_customer and item.status == Booking.Status.COMPLETED:
             item.status = Booking.Status.DISPUTED
             recipient = item.offering.provider.user
@@ -363,7 +370,7 @@ def booking_review(request, booking_id):
             ).select_related("offering__provider__user").first()
             if booking is None:
                 return Response({"detail": "Booking not found."}, status=404)
-            if booking.status != Booking.Status.PAYMENT_DUE:
+            if booking.status not in (Booking.Status.PAYMENT_DUE, Booking.Status.PAID):
                 return Response({"detail": "You can review after confirming the work is complete."}, status=400)
             review = Review.objects.create(booking=booking, **serializer.validated_data)
             _notify(
@@ -500,20 +507,51 @@ def sandbox_payment_status(request, booking_id):
     if result.get("CheckoutRequestID") != payment.checkout_request_id or str(result.get("ResponseCode")) != "0":
         return Response({"detail": "M-Pesa returned an inconclusive status. Try again later."}, status=502)
     code = str(result.get("ResultCode"))
-    if code == "0":
-        payment.status = SandboxPayment.Status.SUCCEEDED
-        payment.save(update_fields=["status"])
-    elif code != "9999":
-        payment.status = SandboxPayment.Status.FAILED
-        payment.save(update_fields=["status"])
+    payment = _settle_payment(payment, code)
     return Response(BookingSerializer(payment.booking, context={"request": request}).data)
+
+
+def _settle_payment(payment, code):
+    """Apply a verified Daraja ResultCode; 9999 (still processing) leaves the payment untouched."""
+    with transaction.atomic():
+        payment = SandboxPayment.objects.select_for_update().select_related(
+            "booking__offering__provider__user").get(pk=payment.pk)
+        if payment.status == SandboxPayment.Status.SUCCEEDED:
+            return payment
+        if code == "0":
+            payment.status = SandboxPayment.Status.SUCCEEDED
+            payment.save(update_fields=["status"])
+            booking = payment.booking
+            if booking.status == Booking.Status.PAYMENT_DUE:
+                booking.status = Booking.Status.PAID
+                booking.save(update_fields=["status"])
+                _notify(booking.offering.provider.user, booking, InAppNotification.Kind.BOOKING,
+                        "The customer's sandbox payment succeeded.")
+        elif code != "9999" and payment.status != SandboxPayment.Status.FAILED:
+            payment.status = SandboxPayment.Status.FAILED
+            payment.save(update_fields=["status"])
+    return payment
 
 
 @csrf_exempt
 @require_POST
 def mpesa_callback(request):
-    # Callbacks are not authenticated; only a separate Daraja status query changes payment state.
-    return JsonResponse({"ResultCode": 0, "ResultDesc": "Accepted"})
+    # Callbacks are unauthenticated, so the body is never trusted: it only identifies a payment,
+    # whose real outcome is then confirmed with a Daraja status query.
+    accepted = JsonResponse({"ResultCode": 0, "ResultDesc": "Accepted"})
+    try:
+        body = json.loads(request.body or b"{}")
+        checkout_id = body["Body"]["stkCallback"]["CheckoutRequestID"]
+        payment = SandboxPayment.objects.filter(
+            checkout_request_id=checkout_id, status__in=(SandboxPayment.Status.PENDING, SandboxPayment.Status.UNKNOWN),
+        ).first() if isinstance(checkout_id, str) and checkout_id else None
+        if payment is not None:
+            result = mpesa.query_checkout(mpesa.configuration(), checkout_id)
+            if result.get("CheckoutRequestID") == checkout_id and str(result.get("ResponseCode")) == "0":
+                _settle_payment(payment, str(result.get("ResultCode")))
+    except (ValueError, KeyError, TypeError, mpesa.MpesaError):
+        pass
+    return accepted
 
 
 def _verification_error(exc):

@@ -465,7 +465,7 @@ export default function App() {
               <Text style={styles.body}>{'★'.repeat(item.review.rating)}{'☆'.repeat(5 - item.review.rating)} · Customer review</Text>
               {!!item.review.comment && <Text style={styles.body}>{item.review.comment}</Text>}
             </View>}
-            {profile.role === 'customer' && item.status === 'payment_due' && !item.review && <View style={styles.review}>
+            {profile.role === 'customer' && (item.status === 'payment_due' || item.status === 'paid') && !item.review && <View style={styles.review}>
               <Text style={styles.itemTitle}>Review this service</Text>
               <View style={styles.row}>{[1, 2, 3, 4, 5].map(rating =>
                 <Choice key={rating} title={`${rating} star${rating === 1 ? '' : 's'}`}
@@ -478,7 +478,8 @@ export default function App() {
             {item.status === 'payment_due' && profile.role === 'customer' && <View>
               <Text style={styles.itemTitle}>M-Pesa sandbox test only</Text>
               <Text style={styles.muted}>Test fee: KSh 0. No real payment or payout is made. The 5% commission is calculated from the service price.</Text>
-              {!item.sandbox_payment ? <>
+              {!item.sandbox_payment || item.sandbox_payment.status === 'failed' ? <>
+                {item.sandbox_payment && <Text style={styles.muted}>The last sandbox attempt failed. No charge was made; you can try again.</Text>}
                 <Field label="Safaricom sandbox test number (254...)" value={testPhones[item.id] || ''}
                   onChangeText={value => setTestPhones({ ...testPhones, [item.id]: value })} />
                 <Button title="Start sandbox checkout" disabled={busy} onPress={() => void run(async () => {
@@ -500,6 +501,11 @@ export default function App() {
                   <Text style={styles.muted}>Do not retry checkout. The attempt may need investigation in Daraja.</Text>}
               </>}
             </View>}
+            {item.status === 'paid' && <Text style={styles.muted}>Sandbox payment received.</Text>}
+            {profile.role === 'provider' && item.status === 'payment_due' &&
+              (!item.sandbox_payment || item.sandbox_payment.status === 'failed') &&
+              <Button title="Close without payment" secondary disabled={busy}
+                onPress={() => void run(() => action(item.id, 'close_unpaid'))} />}
             {item.status === 'disputed' && <Text style={styles.muted}>Payment is paused for administrator review.</Text>}
           </View>)}
         </View>}

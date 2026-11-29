@@ -1,8 +1,36 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.utils import timezone
-from .models import Booking, Category, InAppNotification, Offering, Profile
+from .models import Booking, Category, InAppNotification, Offering, Profile, SandboxPayment
+
+
+@admin.register(SandboxPayment)
+class SandboxPaymentAdmin(admin.ModelAdmin):
+    list_display = ("id", "booking", "status", "amount_kes", "checkout_request_id", "created_at")
+    list_filter = ("status",)
+    readonly_fields = ("booking", "amount_kes", "commission_kes", "provider_share_kes", "status",
+                       "checkout_request_id", "created_at")
+    actions = ("mark_failed_allow_retry", "mark_succeeded")
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.action(description="Mark as failed (confirmed in Daraja: not charged; customer may retry)")
+    def mark_failed_allow_retry(self, request, queryset):
+        count = queryset.filter(status=SandboxPayment.Status.UNKNOWN).update(status=SandboxPayment.Status.FAILED)
+        self.message_user(request, f"{count} unknown payment(s) marked failed.", messages.SUCCESS)
+
+    @admin.action(description="Mark as succeeded (confirmed in Daraja: charged; booking becomes paid)")
+    def mark_succeeded(self, request, queryset):
+        from .views import _settle_payment
+        count = 0
+        with transaction.atomic():
+            for payment in queryset.filter(status=SandboxPayment.Status.UNKNOWN):
+                _settle_payment(payment, "0")
+                count += 1
+        self.message_user(request, f"{count} unknown payment(s) marked succeeded.", messages.SUCCESS)
 
 
 @admin.register(Category)

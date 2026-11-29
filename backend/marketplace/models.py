@@ -69,6 +69,7 @@ class Booking(models.Model):
         CONFIRMED = "confirmed", "Confirmed"
         COMPLETED = "completed", "Awaiting customer completion confirmation"
         PAYMENT_DUE = "payment_due", "Payment due"
+        PAID = "paid", "Paid"
         DISPUTED = "disputed", "Under review"
         DECLINED = "declined", "Declined"
         CLOSED_NO_PAYMENT = "closed_no_payment", "Closed without payment"

@@ -103,7 +103,45 @@ class MarketplaceTests(TestCase):
         response = self.client.post(f"{url}status/")
         self.assertEqual(response.data["sandbox_payment"]["status"], "succeeded")
         booking.refresh_from_db()
-        self.assertEqual(booking.status, Booking.Status.PAYMENT_DUE)
+        self.assertEqual(booking.status, Booking.Status.PAID)
+        self.assertEqual(InAppNotification.objects.filter(recipient=self.provider, booking=booking).count(), 2)
+        self.assertEqual(self.client.post(f"/api/bookings/{booking_id}/review/", {"rating": 5}, format="json").status_code, 201)
+
+    @patch("marketplace.views.mpesa.configuration")
+    @patch("marketplace.views.mpesa.query_checkout")
+    def test_callback_only_settles_after_verified_query(self, query, config):
+        config.return_value = {"mock": "configuration"}
+        booking_id = self.create_booking()
+        Booking.objects.filter(pk=booking_id).update(status=Booking.Status.PAYMENT_DUE)
+        SandboxPayment.objects.create(booking_id=booking_id, amount_kes=1500, commission_kes="75.00",
+                                      provider_share_kes="1425.00", status="pending", checkout_request_id="cb-1")
+        self.client.force_authenticate(user=None)
+        body = {"Body": {"stkCallback": {"CheckoutRequestID": "cb-1", "ResultCode": 0}}}
+        query.return_value = {"ResponseCode": "0", "ResultCode": "9999", "CheckoutRequestID": "cb-1"}
+        self.assertEqual(self.client.post("/api/payments/mpesa/callback/", body, format="json").status_code, 200)
+        self.assertEqual(SandboxPayment.objects.get(booking_id=booking_id).status, "pending")
+        query.return_value = {"ResponseCode": "0", "ResultCode": "0", "CheckoutRequestID": "cb-1"}
+        self.client.post("/api/payments/mpesa/callback/", body, format="json")
+        self.assertEqual(SandboxPayment.objects.get(booking_id=booking_id).status, "succeeded")
+        self.assertEqual(Booking.objects.get(pk=booking_id).status, Booking.Status.PAID)
+        self.assertEqual(self.client.post("/api/payments/mpesa/callback/", "junk", format="json").status_code, 200)
+
+    def test_provider_can_close_unpaid_booking_only_without_live_payment(self):
+        booking_id = self.create_booking()
+        Booking.objects.filter(pk=booking_id).update(status=Booking.Status.PAYMENT_DUE)
+        path = f"/api/bookings/{booking_id}/action/"
+        self.assertEqual(self.client.post(path, {"action": "close_unpaid"}, format="json").status_code, 400)
+        payment = SandboxPayment.objects.create(booking_id=booking_id, amount_kes=1500, commission_kes="75.00",
+                                                provider_share_kes="1425.00", status="pending")
+        self.client.force_authenticate(self.provider)
+        self.assertEqual(self.client.post(path, {"action": "close_unpaid"}, format="json").status_code, 400)
+        payment.status = "failed"
+        payment.save()
+        self.assertEqual(self.client.post(path, {"action": "close_unpaid"}, format="json").data["status"],
+                         "closed_no_payment")
+
+    def test_root_route_describes_api(self):
+        self.assertEqual(self.client.get("/").json()["api"], "/api/")
 
     @patch("marketplace.views.mpesa.configuration")
     @patch("marketplace.views.mpesa.start_checkout")
