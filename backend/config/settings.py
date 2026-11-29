@@ -9,7 +9,11 @@ if not SECRET_KEY:
         raise RuntimeError("DJANGO_SECRET_KEY is required when DEBUG is disabled.")
     SECRET_KEY = "local-development-only-not-for-production"
 
-ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+def env_list(name, default=""):
+    return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
+
+
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
@@ -61,14 +65,11 @@ TIME_ZONE = "Africa/Nairobi"
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-CORS_ALLOWED_ORIGINS = [value for value in os.environ.get(
-    "CORS_ALLOWED_ORIGINS", "http://localhost:8081,http://localhost:19006"
-).split(",") if value]
+CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:8081,http://localhost:19006")
 CORS_ALLOW_CREDENTIALS = True
-CSRF_TRUSTED_ORIGINS = [value for value in os.environ.get(
-    "CSRF_TRUSTED_ORIGINS", "http://localhost:8081,http://localhost:19006"
-).split(",") if value]
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS", "http://localhost:8081,http://localhost:19006")
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
@@ -105,5 +106,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.AnonRateThrottle", "rest_framework.throttling.UserRateThrottle",
     ],
-    "DEFAULT_THROTTLE_RATES": {"anon": "30/hour", "user": "300/hour", "verification": "10/hour"},
+    "DEFAULT_THROTTLE_RATES": {"anon": "30/hour", "user": "300/hour", "verification": "10/hour",
+        "payment_status": "120/hour",
+    },
 }

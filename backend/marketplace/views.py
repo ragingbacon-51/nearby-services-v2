@@ -10,13 +10,12 @@ from django.db.models import Avg, Count, Q
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_protect
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_POST
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from . import mpesa, verification
@@ -30,6 +29,42 @@ from .serializers import (BookingCreateSerializer, BookingMessageSerializer, Boo
 
 class VerificationThrottle(UserRateThrottle):
     scope = "verification"
+
+
+class PaymentStatusThrottle(UserRateThrottle):
+    scope = "payment_status"
+
+
+NO_PROFILE_MESSAGE = "This account cannot sign in to the app."
+
+
+class HasProfile(BasePermission):
+    message = NO_PROFILE_MESSAGE
+
+    def has_permission(self, request, view):
+        return Profile.objects.filter(user_id=request.user.pk).exists()
+
+
+PROFILE_REQUIRED = [IsAuthenticated, HasProfile]
+
+
+def _credentials_user(request):
+    """Return (user, error_response) for a username/password login attempt."""
+    username, password = request.data.get("username"), request.data.get("password")
+    if not isinstance(username, str) or not isinstance(password, str):
+        return None, Response({"detail": "Username and password are required."}, status=400)
+    user = authenticate(request, username=username, password=password)
+    if user is None:
+        return None, Response({"detail": "Invalid username or password."}, status=400)
+    if not hasattr(user, "profile"):
+        return None, Response({"detail": NO_PROFILE_MESSAGE}, status=403)
+    return user, None
+
+
+def _registered_user(request):
+    serializer = RegisterSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    return serializer.save()
 
 
 def _notify(recipient, booking, kind, message):
@@ -48,9 +83,7 @@ def session_csrf(request):
 @permission_classes([AllowAny])
 @csrf_protect
 def session_register(request):
-    serializer = RegisterSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    user = serializer.save()
+    user = _registered_user(request)
     django_login(request, user)
     return Response({"profile": ProfileSerializer(user.profile).data}, status=201)
 
@@ -59,14 +92,9 @@ def session_register(request):
 @permission_classes([AllowAny])
 @csrf_protect
 def session_login(request):
-    username, password = request.data.get("username"), request.data.get("password")
-    if not isinstance(username, str) or not isinstance(password, str):
-        return Response({"detail": "Username and password are required."}, status=400)
-    user = authenticate(request, username=username, password=password)
-    if user is None:
-        return Response({"detail": "Invalid username or password."}, status=400)
-    if not hasattr(user, "profile"):
-        return Response({"detail": "This account cannot sign in to the app."}, status=403)
+    user, error = _credentials_user(request)
+    if error:
+        return error
     django_login(request, user)
     return Response({"profile": ProfileSerializer(user.profile).data})
 
@@ -81,9 +109,7 @@ def session_logout(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def register(request):
-    serializer = RegisterSerializer(data=request.data)
-    serializer.is_valid(raise_exception=True)
-    user = serializer.save()
+    user = _registered_user(request)
     token = Token.objects.create(user=user)
     return Response({"token": token.key, "profile": ProfileSerializer(user.profile).data}, status=201)
 
@@ -91,14 +117,9 @@ def register(request):
 @api_view(["POST"])
 @permission_classes([AllowAny])
 def login(request):
-    username, password = request.data.get("username"), request.data.get("password")
-    if not isinstance(username, str) or not isinstance(password, str):
-        return Response({"detail": "Username and password are required."}, status=400)
-    user = authenticate(request, username=username, password=password)
-    if user is None:
-        return Response({"detail": "Invalid username or password."}, status=400)
-    if not hasattr(user, "profile"):
-        return Response({"detail": "This account cannot sign in to the app."}, status=403)
+    user, error = _credentials_user(request)
+    if error:
+        return error
     token, _ = Token.objects.get_or_create(user=user)
     return Response({"token": token.key, "profile": ProfileSerializer(user.profile).data})
 
@@ -115,7 +136,7 @@ def logout(request):
 def profile(request):
     item = Profile.objects.filter(user=request.user).first()
     if item is None:
-        return Response({"detail": "This account cannot sign in to the app."}, status=403)
+        return Response({"detail": NO_PROFILE_MESSAGE}, status=403)
     if request.method == "PATCH":
         serializer = ProfileSerializer(item, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -130,6 +151,7 @@ def categories(request):
 
 
 @api_view(["GET", "POST"])
+@permission_classes(PROFILE_REQUIRED)
 def offerings(request):
     if request.user.profile.role != Profile.Role.PROVIDER:
         return Response({"detail": "Only providers can manage offerings."}, status=403)
@@ -147,6 +169,7 @@ def offerings(request):
 
 
 @api_view(["PATCH"])
+@permission_classes(PROFILE_REQUIRED)
 def offering_detail(request, offering_id):
     item = Offering.objects.filter(pk=offering_id, provider=request.user.profile).first()
     if item is None:
@@ -164,6 +187,20 @@ class NearbySearchSerializer(serializers.Serializer):
     radius = serializers.FloatField(min_value=0.1, max_value=100, default=20)
 
 
+def _bounding_box(latitude, longitude, radius_km):
+    """Cheap DB-side prefilter; the haversine check afterwards stays authoritative."""
+    km_per_degree = 111.0
+    dlat = radius_km / km_per_degree
+    box = {"provider__latitude__gte": latitude - dlat, "provider__latitude__lte": latitude + dlat}
+    cos_lat = math.cos(math.radians(latitude))
+    if cos_lat > 1e-6:
+        dlon = radius_km / (km_per_degree * cos_lat)
+        if longitude - dlon >= -180 and longitude + dlon <= 180 and abs(latitude) + dlat < 90:
+            box["provider__longitude__gte"] = longitude - dlon
+            box["provider__longitude__lte"] = longitude + dlon
+    return box
+
+
 @api_view(["GET"])
 def nearby(request):
     serializer = NearbySearchSerializer(data=request.query_params)
@@ -178,6 +215,7 @@ def nearby(request):
         review_count=Count("bookings__review"),
         average_rating=Avg("bookings__review__rating"),
     )
+    items = items.filter(**_bounding_box(query["latitude"], query["longitude"], query["radius"]))
     result = []
     for item in items:
         lat1, lat2 = math.radians(query["latitude"]), math.radians(item.provider.latitude)
@@ -195,6 +233,7 @@ def nearby(request):
 
 
 @api_view(["GET", "POST"])
+@permission_classes(PROFILE_REQUIRED)
 def bookings(request):
     if request.method == "GET":
         items = Booking.objects.filter(Q(customer=request.user) | Q(offering__provider__user=request.user)).select_related(
@@ -229,6 +268,7 @@ def bookings(request):
 
 
 @api_view(["POST"])
+@permission_classes(PROFILE_REQUIRED)
 def booking_action(request, booking_id):
     with transaction.atomic():
         item = Booking.objects.select_for_update().filter(
@@ -279,6 +319,7 @@ def booking_action(request, booking_id):
 
 
 @api_view(["GET", "POST"])
+@permission_classes(PROFILE_REQUIRED)
 def booking_messages(request, booking_id):
     booking = Booking.objects.filter(
         Q(customer=request.user) | Q(offering__provider__user=request.user), pk=booking_id
@@ -311,6 +352,7 @@ def booking_messages(request, booking_id):
 
 
 @api_view(["POST"])
+@permission_classes(PROFILE_REQUIRED)
 def booking_review(request, booking_id):
     serializer = ReviewSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
@@ -367,6 +409,7 @@ def notification_read(request, notification_id):
 
 
 @api_view(["POST"])
+@permission_classes(PROFILE_REQUIRED)
 @throttle_classes([VerificationThrottle])
 def sandbox_payment(request, booking_id):
     try:
@@ -384,25 +427,46 @@ def sandbox_payment(request, booking_id):
             return Response({"detail": "The customer must confirm completion before checkout."}, status=400)
         if booking.price_kes is None or booking.price_kes != booking.price_kes.to_integral_value():
             return Response({"detail": "Sandbox checkout requires a whole-shilling service price."}, status=400)
-        if SandboxPayment.objects.filter(booking=booking).exists():
+        payment = SandboxPayment.objects.filter(booking=booking).first()
+        if payment is not None and payment.status != SandboxPayment.Status.FAILED:
             return Response({"detail": "A sandbox payment attempt already exists for this booking."}, status=409)
         commission = (booking.price_kes * Decimal("0.05")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        try:
-            with transaction.atomic():
-                payment = SandboxPayment.objects.create(
-                    booking=booking, amount_kes=int(booking.price_kes), commission_kes=commission,
-                    provider_share_kes=booking.price_kes - commission,
-                )
-        except IntegrityError:
-            return Response({"detail": "A sandbox payment attempt already exists for this booking."}, status=409)
+        amounts = {"amount_kes": int(booking.price_kes), "commission_kes": commission,
+                   "provider_share_kes": booking.price_kes - commission}
+        if payment is not None:
+            # A previous attempt definitely failed, so it is safe to try again.
+            for field, value in amounts.items():
+                setattr(payment, field, value)
+            payment.status, payment.checkout_request_id = SandboxPayment.Status.SUBMITTING, ""
+            payment.save()
+        else:
+            try:
+                with transaction.atomic():
+                    payment = SandboxPayment.objects.create(booking=booking, **amounts)
+            except IntegrityError:
+                return Response({"detail": "A sandbox payment attempt already exists for this booking."}, status=409)
+    # The SUBMITTING row stays committed during the network call so a crash cannot allow a double charge.
     try:
         result = mpesa.start_checkout(config, payment.amount_kes, phone, booking.pk)
+    except mpesa.MpesaNotSent:
+        payment.status = SandboxPayment.Status.FAILED
+        payment.save(update_fields=["status"])
+        return Response({"detail": "Could not reach M-Pesa. No charge was made; you can try again."}, status=502)
     except mpesa.MpesaError:
         payment.status = SandboxPayment.Status.UNKNOWN
         payment.save(update_fields=["status"])
         return Response({"detail": "Checkout outcome is unknown. Do not retry; investigate the sandbox transaction."}, status=502)
+    except Exception:
+        payment.status = SandboxPayment.Status.UNKNOWN
+        payment.save(update_fields=["status"])
+        raise
     checkout_id = result.get("CheckoutRequestID")
-    if str(result.get("ResponseCode")) != "0" or not isinstance(checkout_id, str) or not checkout_id or len(checkout_id) > 200:
+    response_code = str(result.get("ResponseCode"))
+    if response_code != "0" and "ResponseCode" in result and not checkout_id:
+        payment.status = SandboxPayment.Status.FAILED
+        payment.save(update_fields=["status"])
+        return Response({"detail": "M-Pesa rejected the checkout request. No charge was made; you can try again."}, status=502)
+    if response_code != "0" or not isinstance(checkout_id, str) or not checkout_id or len(checkout_id) > 200:
         payment.status = SandboxPayment.Status.UNKNOWN
         payment.save(update_fields=["status"])
         return Response({"detail": "Checkout response was inconclusive. Do not retry; investigate the sandbox transaction."}, status=502)
@@ -413,7 +477,8 @@ def sandbox_payment(request, booking_id):
 
 
 @api_view(["POST"])
-@throttle_classes([VerificationThrottle])
+@permission_classes(PROFILE_REQUIRED)
+@throttle_classes([PaymentStatusThrottle])
 def sandbox_payment_status(request, booking_id):
     try:
         config = mpesa.configuration()
@@ -422,6 +487,8 @@ def sandbox_payment_status(request, booking_id):
     payment = SandboxPayment.objects.filter(booking_id=booking_id, booking__customer=request.user).first()
     if payment is None:
         return Response({"detail": "Sandbox payment not found."}, status=404)
+    if payment.status == SandboxPayment.Status.FAILED:
+        return Response(BookingSerializer(payment.booking, context={"request": request}).data)
     if not payment.checkout_request_id:
         return Response({"detail": "The checkout outcome is unknown and requires investigation."}, status=409)
     if payment.status == SandboxPayment.Status.SUCCEEDED:
@@ -437,7 +504,7 @@ def sandbox_payment_status(request, booking_id):
         payment.status = SandboxPayment.Status.SUCCEEDED
         payment.save(update_fields=["status"])
     elif code != "9999":
-        payment.status = SandboxPayment.Status.UNKNOWN
+        payment.status = SandboxPayment.Status.FAILED
         payment.save(update_fields=["status"])
     return Response(BookingSerializer(payment.booking, context={"request": request}).data)
 
@@ -454,6 +521,7 @@ def _verification_error(exc):
 
 
 @api_view(["POST"])
+@permission_classes(PROFILE_REQUIRED)
 @throttle_classes([VerificationThrottle])
 def phone_start(request):
     item = request.user.profile
@@ -472,6 +540,7 @@ def phone_start(request):
 
 
 @api_view(["POST"])
+@permission_classes(PROFILE_REQUIRED)
 @throttle_classes([VerificationThrottle])
 def phone_check(request):
     item, code = request.user.profile, request.data.get("code")
@@ -489,6 +558,7 @@ def phone_check(request):
 
 
 @api_view(["POST"])
+@permission_classes(PROFILE_REQUIRED)
 @throttle_classes([VerificationThrottle])
 def identity_start(request):
     item = request.user.profile
@@ -514,6 +584,7 @@ def identity_start(request):
 
 
 @api_view(["POST"])
+@permission_classes(PROFILE_REQUIRED)
 @throttle_classes([VerificationThrottle])
 def identity_status(request):
     item = request.user.profile

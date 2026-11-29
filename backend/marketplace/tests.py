@@ -2,6 +2,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.contrib.admin.models import LogEntry
 from django.test import TestCase, override_settings
 from django.test import Client
@@ -14,6 +15,7 @@ User = get_user_model()
 
 class MarketplaceTests(TestCase):
     def setUp(self):
+        cache.clear()
         self.client = APIClient()
         self.customer = User.objects.create_user(username="customer", password="strong-password-123",
                                                  first_name="Cora", last_name="Example")
@@ -116,6 +118,60 @@ class MarketplaceTests(TestCase):
         self.assertEqual(SandboxPayment.objects.get(booking_id=booking_id).status, "unknown")
         self.assertEqual(self.client.post(url, {"phone": "254712345678"}, format="json").status_code, 409)
         self.assertEqual(start.call_count, 1)
+
+    @patch("marketplace.views.mpesa.configuration")
+    @patch("marketplace.views.mpesa.start_checkout")
+    @patch("marketplace.views.mpesa.query_checkout")
+    def test_failed_payments_can_be_retried(self, query, start, config):
+        from .mpesa import MpesaNotSent
+        config.return_value = {"mock": "configuration"}
+        booking_id = self.create_booking()
+        Booking.objects.filter(pk=booking_id).update(status=Booking.Status.PAYMENT_DUE)
+        url = f"/api/bookings/{booking_id}/sandbox-payment/"
+        start.side_effect = MpesaNotSent("no token")
+        self.assertEqual(self.client.post(url, {"phone": "254712345678"}, format="json").status_code, 502)
+        self.assertEqual(SandboxPayment.objects.get(booking_id=booking_id).status, "failed")
+        start.side_effect = None
+        start.return_value = {"ResponseCode": "0", "CheckoutRequestID": "retry-checkout"}
+        self.assertEqual(self.client.post(url, {"phone": "254712345678"}, format="json").status_code, 201)
+        query.return_value = {"ResponseCode": "0", "ResultCode": "1032", "CheckoutRequestID": "retry-checkout"}
+        self.assertEqual(self.client.post(f"{url}status/").data["sandbox_payment"]["status"], "failed")
+        start.return_value = {"ResponseCode": "0", "CheckoutRequestID": "second-checkout"}
+        response = self.client.post(url, {"phone": "254712345678"}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(SandboxPayment.objects.get(booking_id=booking_id).checkout_request_id, "second-checkout")
+        self.assertEqual(response.data["sandbox_payment"]["status"], "pending")
+        self.assertEqual(self.client.post(url, {"phone": "254712345678"}, format="json").status_code, 409)
+
+    def test_accounts_without_profile_get_403_not_500(self):
+        admin = User.objects.create_superuser(username="root", password="strong-password-123")
+        self.client.force_authenticate(admin)
+        for method, path in [("get", "/api/offerings/"), ("get", "/api/bookings/"),
+                             ("post", "/api/verify/phone/start/"), ("post", "/api/verify/identity/start/")]:
+            response = getattr(self.client, method)(path)
+            self.assertEqual(response.status_code, 403, path)
+            self.assertEqual(response.data["detail"], "This account cannot sign in to the app.")
+
+    def test_nearby_bounding_box_excludes_far_providers(self):
+        far = User.objects.create_user(username="far", password="strong-password-123")
+        far_profile = Profile.objects.create(user=far, role="provider", phone="+254712345670",
+                                             phone_verified=True, identity_status="approved",
+                                             latitude=-4.05, longitude=39.66)
+        Offering.objects.create(provider=far_profile, category=self.category, pricing="fixed",
+                                price_kes="1000.00", profession_verified=True)
+        self.client.force_authenticate(self.customer)
+        path = f"/api/nearby/?latitude=-1.286389&longitude=36.817223&category={self.category.pk}"
+        self.assertEqual(len(self.client.get(path).data), 1)
+        self.assertEqual(len(self.client.get(path + "&radius=100").data), 1)
+
+    @override_settings(DEBUG=True)
+    def test_env_lists_are_stripped(self):
+        import importlib
+        from config import settings as project_settings
+        with patch.dict("os.environ", {"DJANGO_ALLOWED_HOSTS": " a.com , ,b.com ", "DEBUG": "1"}):
+            reloaded = importlib.reload(project_settings)
+            self.assertEqual(reloaded.ALLOWED_HOSTS, ["a.com", "b.com"])
+        importlib.reload(project_settings)
 
     @patch("marketplace.views.mpesa.configuration")
     def test_sandbox_checkout_rejects_fractional_shillings(self, config):

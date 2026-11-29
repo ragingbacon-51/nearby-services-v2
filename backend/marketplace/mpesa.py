@@ -12,6 +12,10 @@ class MpesaError(Exception):
     pass
 
 
+class MpesaNotSent(MpesaError):
+    """Raised when the request definitely never reached the charge endpoint."""
+
+
 def configuration():
     if not settings.DEBUG or os.environ.get("MPESA_SANDBOX_ENABLED") != "1":
         raise MpesaError("M-Pesa sandbox checkout is disabled.")
@@ -55,8 +59,12 @@ def _token(config):
 
 def start_checkout(config, amount, phone, booking_id):
     timestamp, password = _credentials(config)
+    try:
+        token = _token(config)
+    except MpesaError as exc:
+        raise MpesaNotSent(str(exc)) from exc
     return _request("POST", "https://sandbox.safaricom.co.ke/mpesa/stkpush/v1/processrequest",
-                    headers={"Authorization": f"Bearer {_token(config)}"},
+                    headers={"Authorization": f"Bearer {token}"},
                     json={"BusinessShortCode": config["MPESA_SHORTCODE"], "Password": password,
                           "Timestamp": timestamp, "TransactionType": "CustomerPayBillOnline",
                           "Amount": amount, "PartyA": phone, "PartyB": config["MPESA_SHORTCODE"],
