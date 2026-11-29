@@ -113,7 +113,7 @@ class BookingSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         if not request or obj.status not in (
             Booking.Status.CONFIRMED, Booking.Status.COMPLETED, Booking.Status.PAYMENT_DUE,
-                        Booking.Status.PAID, Booking.Status.DISPUTED, Booking.Status.CLOSED_NO_PAYMENT,
+            Booking.Status.PAID, Booking.Status.DISPUTED, Booking.Status.CLOSED_NO_PAYMENT,
         ):
             return None
         if request.user.pk == obj.customer_id:

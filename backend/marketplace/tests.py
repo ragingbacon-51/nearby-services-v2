@@ -140,6 +140,19 @@ class MarketplaceTests(TestCase):
         self.assertEqual(self.client.post(path, {"action": "close_unpaid"}, format="json").data["status"],
                          "closed_no_payment")
 
+    def test_close_stale_bookings_command(self):
+        from datetime import timedelta
+        from django.core.management import call_command
+        from django.utils import timezone
+        stale_id = self.create_booking()
+        Booking.objects.filter(pk=stale_id).update(
+            status=Booking.Status.PAYMENT_DUE, created_at=timezone.now() - timedelta(days=30))
+        fresh_id = self.create_booking()
+        Booking.objects.filter(pk=fresh_id).update(status=Booking.Status.PAYMENT_DUE)
+        call_command("close_stale_bookings", stdout=__import__("io").StringIO())
+        self.assertEqual(Booking.objects.get(pk=stale_id).status, Booking.Status.CLOSED_NO_PAYMENT)
+        self.assertEqual(Booking.objects.get(pk=fresh_id).status, Booking.Status.PAYMENT_DUE)
+
     def test_root_route_describes_api(self):
         self.assertEqual(self.client.get("/").json()["api"], "/api/")
 
