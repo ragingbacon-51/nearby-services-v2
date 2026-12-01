@@ -25,6 +25,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -80,6 +81,9 @@ else:
             "PASSWORD": os.environ["DATABASE_PASSWORD"],
             "HOST": os.environ["DATABASE_HOST"],
             "PORT": os.environ.get("DATABASE_PORT", "5432"),
+            # Reuse connections across requests; health checks discard stale ones.
+            "CONN_MAX_AGE": int(os.environ.get("DATABASE_CONN_MAX_AGE", "60")),
+            "CONN_HEALTH_CHECKS": True,
         }
     }
 DATA_UPLOAD_MAX_MEMORY_SIZE = 2_500_000
@@ -96,6 +100,11 @@ TIME_ZONE = "Africa/Nairobi"
 USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 CORS_ALLOWED_ORIGINS = [
     value
@@ -105,6 +114,8 @@ CORS_ALLOWED_ORIGINS = [
     if value
 ]
 CORS_ALLOW_CREDENTIALS = True
+# Lets browser clients (Expo web) read pagination headers on cross-origin requests.
+CORS_EXPOSE_HEADERS = ["X-Total-Count", "X-Next-Offset"]
 CSRF_TRUSTED_ORIGINS = [
     value
     for value in os.environ.get(
@@ -126,6 +137,8 @@ if not DEBUG and SECURE_HSTS_SECONDS <= 0:
     raise RuntimeError("SECURE_HSTS_SECONDS must be set when DEBUG is disabled.")
 if os.environ.get("TRUST_X_FORWARDED_PROTO") == "1":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# Load balancer and container health probes cannot follow HTTPS redirects.
+SECURE_REDIRECT_EXEMPT = [r"^healthz/?$", r"^readyz/?$"]
 
 REDIS_URL = os.environ.get("REDIS_URL")
 if REDIS_URL:
@@ -133,12 +146,30 @@ if REDIS_URL:
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": REDIS_URL,
+            "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2},
         }
     }
+    # Read sessions from Redis first so any worker can serve any user.
+    SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
 elif DEBUG:
     CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 else:
     raise RuntimeError("REDIS_URL is required when DEBUG is disabled.")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "plain": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "plain"},
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": os.environ.get("LOG_LEVEL", "INFO").upper(),
+    },
+}
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
@@ -156,3 +187,6 @@ REST_FRAMEWORK = {
         "verification": "10/hour",
     },
 }
+if os.environ.get("TRUST_X_FORWARDED_PROTO") == "1":
+    # Throttle on the real client IP behind trusted proxies, not a spoofable header.
+    REST_FRAMEWORK["NUM_PROXIES"] = int(os.environ.get("PROXY_COUNT", "1"))

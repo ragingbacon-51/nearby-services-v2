@@ -16,21 +16,36 @@ from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_POST
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
-from rest_framework.decorators import (api_view, permission_classes,
-                                       throttle_classes)
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
 from . import mpesa, verification
-from .models import (Booking, BookingMessage, Category, InAppNotification,
-                     Offering, Profile, Review, SandboxPayment)
-from .serializers import (BookingCreateSerializer, BookingMessageSerializer,
-                          BookingSerializer, CategorySerializer,
-                          InAppNotificationSerializer, MessageCreateSerializer,
-                          OfferingSerializer, ProfileSerializer,
-                          QuoteSerializer, RegisterSerializer,
-                          ReviewSerializer)
+from .models import (
+    Booking,
+    BookingMessage,
+    Category,
+    InAppNotification,
+    Offering,
+    Profile,
+    Review,
+    SandboxPayment,
+)
+from .pagination import paginate
+from .serializers import (
+    BookingCreateSerializer,
+    BookingMessageSerializer,
+    BookingSerializer,
+    CategorySerializer,
+    InAppNotificationSerializer,
+    MessageCreateSerializer,
+    OfferingSerializer,
+    ProfileSerializer,
+    QuoteSerializer,
+    RegisterSerializer,
+    ReviewSerializer,
+)
 
 
 class VerificationThrottle(UserRateThrottle):
@@ -195,6 +210,32 @@ class NearbySearchSerializer(serializers.Serializer):
     radius = serializers.FloatField(min_value=0.1, max_value=100, default=20)
 
 
+EARTH_RADIUS_KM = 6371
+
+
+def _bounding_box_filters(latitude, longitude, radius_km):
+    """Database prefilter: a box that always contains the search circle.
+
+    The exact distance is still checked in Python, so results are unchanged; the box
+    only stops every provider in a category from being loaded for each search.
+    """
+    angular = radius_km / EARTH_RADIUS_KM * 1.001
+    lat_delta = math.degrees(angular)
+    filters = {
+        "provider__latitude__gte": latitude - lat_delta,
+        "provider__latitude__lte": latitude + lat_delta,
+    }
+    # Near the poles the longitude span is unbounded; across the antimeridian it wraps.
+    if abs(latitude) + lat_delta < 90:
+        lon_delta = math.degrees(
+            math.asin(math.sin(angular) / math.cos(math.radians(latitude)))
+        )
+        if longitude - lon_delta >= -180 and longitude + lon_delta <= 180:
+            filters["provider__longitude__gte"] = longitude - lon_delta
+            filters["provider__longitude__lte"] = longitude + lon_delta
+    return filters
+
+
 @api_view(["GET"])
 def nearby(request):
     serializer = NearbySearchSerializer(data=request.query_params)
@@ -212,6 +253,9 @@ def nearby(request):
             provider__latitude__isnull=False,
             provider__longitude__isnull=False,
             provider__user__is_active=True,
+            **_bounding_box_filters(
+                query["latitude"], query["longitude"], query["radius"]
+            ),
         )
         .select_related("provider__user", "category")
         .annotate(
@@ -231,7 +275,7 @@ def nearby(request):
             math.sin(dlat / 2) ** 2
             + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
         )
-        distance = 6371 * 2 * math.asin(min(1, math.sqrt(a)))
+        distance = EARTH_RADIUS_KM * 2 * math.asin(min(1, math.sqrt(a)))
         if distance <= query["radius"]:
             result.append(
                 {
@@ -251,23 +295,30 @@ def nearby(request):
                 }
             )
     result.sort(key=lambda item: item["distance_km"])
-    return Response(result[:100])
+    page, headers = paginate(request, result, default_limit=100)
+    return Response(page, headers=headers)
 
 
 @api_view(["GET", "POST"])
 def bookings(request):
     if request.method == "GET":
-        items = Booking.objects.filter(
-            Q(customer=request.user) | Q(offering__provider__user=request.user)
-        ).select_related(
-            "customer__profile",
-            "offering__provider__user",
-            "offering__category",
-            "sandbox_payment",
-            "review",
+        items = (
+            Booking.objects.filter(
+                Q(customer=request.user) | Q(offering__provider__user=request.user)
+            )
+            .select_related(
+                "customer__profile",
+                "offering__provider__user",
+                "offering__category",
+                "sandbox_payment",
+                "review",
+            )
+            .order_by("-created_at", "-id")
         )
+        page, headers = paginate(request, items, default_limit=100)
         return Response(
-            BookingSerializer(items, many=True, context={"request": request}).data
+            BookingSerializer(page, many=True, context={"request": request}).data,
+            headers=headers,
         )
     if (
         request.user.profile.role != Profile.Role.CUSTOMER
@@ -439,16 +490,19 @@ def booking_messages(request, booking_id):
     if booking is None:
         return Response({"detail": "Booking not found."}, status=404)
     if request.method == "GET":
-        messages = list(
+        queryset = (
             BookingMessage.objects.filter(booking=booking)
             .select_related("sender")
-            .order_by("-created_at", "-id")[:100]
+            .order_by("-created_at", "-id")
         )
+        page, headers = paginate(request, queryset, default_limit=100)
+        messages = list(page)
         messages.reverse()
         return Response(
             BookingMessageSerializer(
                 messages, many=True, context={"request": request}
-            ).data
+            ).data,
+            headers=headers,
         )
     if booking.status in (Booking.Status.DECLINED, Booking.Status.CLOSED_NO_PAYMENT):
         return Response({"detail": "Messaging is closed for this booking."}, status=409)
@@ -540,7 +594,9 @@ def offering_reviews(request, offering_id):
         return Response({"detail": "Offering not found."}, status=404)
     queryset = Review.objects.filter(booking__offering_id=offering_id)
     summary = queryset.aggregate(average_rating=Avg("rating"), review_count=Count("id"))
-    reviews = queryset.order_by("-created_at", "-id")[:50]
+    reviews, headers = paginate(
+        request, queryset.order_by("-created_at", "-id"), default_limit=50
+    )
     return Response(
         {
             "average_rating": (
@@ -550,14 +606,19 @@ def offering_reviews(request, offering_id):
             ),
             "review_count": summary["review_count"],
             "reviews": ReviewSerializer(reviews, many=True).data,
-        }
+        },
+        headers=headers,
     )
 
 
 @api_view(["GET"])
 def notifications(request):
-    items = InAppNotification.objects.filter(recipient=request.user)[:50]
-    return Response(InAppNotificationSerializer(items, many=True).data)
+    items, headers = paginate(
+        request,
+        InAppNotification.objects.filter(recipient=request.user),
+        default_limit=50,
+    )
+    return Response(InAppNotificationSerializer(items, many=True).data, headers=headers)
 
 
 @api_view(["POST"])

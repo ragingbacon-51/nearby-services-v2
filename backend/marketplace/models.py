@@ -42,6 +42,11 @@ class Profile(models.Model):
         validators=[MinValueValidator(-180), MaxValueValidator(180)],
     )
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["latitude", "longitude"], name="profile_geo_idx")
+        ]
+
     def __str__(self):
         return self.user.get_username()
 
@@ -75,6 +80,12 @@ class Offering(models.Model):
                     | Q(pricing="fixed", price_kes__isnull=False, price_kes__gte=1)
                 ),
                 name="offering_valid_price",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["category", "active", "profession_verified"],
+                name="offering_search_idx",
             ),
         ]
 
@@ -129,6 +140,14 @@ class Booking(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["customer", "-created_at"], name="booking_customer_idx"
+            ),
+            models.Index(
+                fields=["offering", "-created_at"], name="booking_offering_idx"
+            ),
+        ]
 
 
 class SandboxPayment(models.Model):
@@ -166,6 +185,11 @@ class BookingMessage(models.Model):
 
     class Meta:
         ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(
+                fields=["booking", "created_at", "id"], name="message_booking_idx"
+            ),
+        ]
 
 
 class Review(models.Model):
@@ -208,3 +232,9 @@ class InAppNotification(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["recipient", "-created_at", "-id"],
+                name="notification_recipient_idx",
+            ),
+        ]

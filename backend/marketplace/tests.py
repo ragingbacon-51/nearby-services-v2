@@ -1,3 +1,5 @@
+import math
+import random
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import Mock, patch
@@ -8,8 +10,16 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import (Booking, Category, InAppNotification, Offering, Profile,
-                     SandboxPayment)
+from .models import (
+    Booking,
+    BookingMessage,
+    Category,
+    InAppNotification,
+    Offering,
+    Profile,
+    Review,
+    SandboxPayment,
+)
 
 User = get_user_model()
 
@@ -728,3 +738,225 @@ class MarketplaceTests(TestCase):
             self.client.post("/api/verify/identity/status/").data["identity_status"],
             "approved",
         )
+
+
+def haversine_km(lat1, lon1, lat2, lon2):
+    """Independent reference implementation used to check the search prefilter."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = (
+        math.sin((p2 - p1) / 2) ** 2
+        + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    )
+    return 6371 * 2 * math.asin(min(1, math.sqrt(a)))
+
+
+class NearbyPrefilterTests(TestCase):
+    """The bounding-box prefilter must never change which providers are found."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(username="customer", password="x" * 12)
+        Profile.objects.create(
+            user=self.customer,
+            role="customer",
+            phone="+254712345678",
+            phone_verified=True,
+        )
+        self.category = Category.objects.create(name="Prefilter category")
+        self.locations = {}
+
+    def add_providers(self, points):
+        for point in points:
+            index = len(self.locations)
+            user = User.objects.create(username=f"p{index}")
+            profile = Profile.objects.create(
+                user=user,
+                role="provider",
+                phone="+254700000000",
+                phone_verified=True,
+                identity_status="approved",
+                latitude=point[0],
+                longitude=point[1],
+            )
+            offering = Offering.objects.create(
+                provider=profile,
+                category=self.category,
+                pricing="fixed",
+                price_kes="1000.00",
+                profession_verified=True,
+            )
+            self.locations[offering.pk] = point
+
+    def assert_matches_reference(self, latitude, longitude, radius):
+        self.client.force_authenticate(self.customer)
+        response = self.client.get(
+            f"/api/nearby/?latitude={latitude}&longitude={longitude}"
+            f"&category={self.category.pk}&radius={radius}&limit=100"
+        )
+        self.assertEqual(response.status_code, 200)
+        expected = {
+            pk
+            for pk, (lat, lon) in self.locations.items()
+            if haversine_km(latitude, longitude, lat, lon) <= radius
+        }
+        self.assertEqual({item["id"] for item in response.data}, expected)
+        distances = [item["distance_km"] for item in response.data]
+        self.assertEqual(distances, sorted(distances))
+        return expected
+
+    def test_matches_exact_distance_check_around_nairobi(self):
+        rng = random.Random(7)
+        self.add_providers(
+            (rng.uniform(-1.6, -0.9), rng.uniform(36.5, 37.1)) for _ in range(40)
+        )
+        found_any = False
+        for radius in (2, 5, 20, 50):
+            for latitude, longitude in ((-1.286, 36.817), (-1.1, 36.6), (-1.5, 37.0)):
+                found_any |= bool(
+                    self.assert_matches_reference(latitude, longitude, radius)
+                )
+        self.assertTrue(found_any)
+
+    def test_matches_exact_distance_check_across_the_antimeridian(self):
+        rng = random.Random(11)
+        self.add_providers(
+            (rng.uniform(-0.2, 0.2), rng.choice((1, -1)) * rng.uniform(179.8, 180))
+            for _ in range(30)
+        )
+        for longitude in (179.95, -179.95, 180):
+            self.assertTrue(self.assert_matches_reference(0, longitude, 20))
+
+    def test_matches_exact_distance_check_near_the_pole(self):
+        rng = random.Random(3)
+        self.add_providers(
+            (rng.uniform(89.5, 89.99), rng.uniform(-180, 180)) for _ in range(30)
+        )
+        self.assertTrue(self.assert_matches_reference(89.9, 10, 30))
+        self.assertTrue(self.assert_matches_reference(89.7, -170, 50))
+
+
+class PaginationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.customer = User.objects.create_user(username="customer", password="x" * 12)
+        Profile.objects.create(
+            user=self.customer,
+            role="customer",
+            phone="+254712345678",
+            phone_verified=True,
+        )
+        provider = User.objects.create_user(username="provider", password="x" * 12)
+        profile = Profile.objects.create(
+            user=provider, role="provider", phone="+254712345679", phone_verified=True
+        )
+        category = Category.objects.create(name="Pagination category")
+        self.offering = Offering.objects.create(
+            provider=profile, category=category, pricing="fixed", price_kes="1500.00"
+        )
+        self.client.force_authenticate(self.customer)
+
+    def make_bookings(self, count):
+        return [
+            Booking.objects.create(
+                customer=self.customer,
+                offering=self.offering,
+                pricing="fixed",
+                price_kes="1500.00",
+                details=f"Job {index}",
+                address="Nairobi",
+                scheduled_for=timezone.now() + timedelta(days=1),
+            )
+            for index in range(count)
+        ]
+
+    def test_without_parameters_the_response_is_the_same_list_as_before(self):
+        self.make_bookings(5)
+
+        response = self.client.get("/api/bookings/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsInstance(response.data, list)
+        self.assertEqual(len(response.data), 5)
+        self.assertEqual(response["X-Total-Count"], "5")
+        self.assertNotIn("X-Next-Offset", response)
+
+    def test_pages_cover_every_booking_once_newest_first(self):
+        bookings = self.make_bookings(5)
+
+        seen = []
+        offset = 0
+        while offset is not None:
+            response = self.client.get(f"/api/bookings/?limit=2&offset={offset}")
+            self.assertEqual(response["X-Total-Count"], "5")
+            seen += [item["id"] for item in response.data]
+            offset = (
+                int(response["X-Next-Offset"]) if "X-Next-Offset" in response else None
+            )
+
+        self.assertEqual(seen, [b.pk for b in reversed(bookings)])
+
+    def test_invalid_page_parameters_are_rejected(self):
+        for query in ("limit=0", "limit=101", "limit=abc", "offset=-1"):
+            response = self.client.get(f"/api/bookings/?{query}")
+            self.assertEqual(response.status_code, 400, query)
+
+    def test_notifications_keep_their_default_cap_and_can_be_paged(self):
+        InAppNotification.objects.bulk_create(
+            InAppNotification(recipient=self.customer, kind="booking", message=f"n{i}")
+            for i in range(55)
+        )
+
+        first = self.client.get("/api/notifications/")
+        second = self.client.get("/api/notifications/?offset=50")
+
+        self.assertEqual(len(first.data), 50)
+        self.assertEqual(first["X-Next-Offset"], "50")
+        self.assertEqual(first["X-Total-Count"], "55")
+        self.assertEqual(len(second.data), 5)
+        self.assertNotIn("X-Next-Offset", second)
+
+    def test_messages_page_newest_first_but_read_oldest_first(self):
+        booking = self.make_bookings(1)[0]
+        for index in range(5):
+            BookingMessage.objects.create(
+                booking=booking, sender=self.customer, body=f"m{index}"
+            )
+
+        latest = self.client.get(f"/api/bookings/{booking.pk}/messages/?limit=2")
+        earlier = self.client.get(
+            f"/api/bookings/{booking.pk}/messages/?limit=2&offset=2"
+        )
+
+        self.assertEqual([m["body"] for m in latest.data], ["m3", "m4"])
+        self.assertEqual([m["body"] for m in earlier.data], ["m1", "m2"])
+        self.assertEqual(latest["X-Next-Offset"], "2")
+
+    def test_reviews_page_and_report_the_total(self):
+        reviewers = []
+        for index in range(3):
+            user = User.objects.create_user(username=f"r{index}", password="x" * 12)
+            Profile.objects.create(
+                user=user, role="customer", phone="+254712345670", phone_verified=True
+            )
+            reviewers.append(user)
+        for index, user in enumerate(reviewers):
+            booking = Booking.objects.create(
+                customer=user,
+                offering=self.offering,
+                pricing="fixed",
+                price_kes="1500.00",
+                details="Job",
+                address="Nairobi",
+                scheduled_for=timezone.now() + timedelta(days=1),
+            )
+            Review.objects.create(
+                booking=booking, rating=index + 3, comment=f"c{index}"
+            )
+
+        response = self.client.get(
+            f"/api/offerings/{self.offering.pk}/reviews/?limit=2"
+        )
+
+        self.assertEqual(response.data["review_count"], 3)
+        self.assertEqual(len(response.data["reviews"]), 2)
+        self.assertEqual(response["X-Next-Offset"], "2")

@@ -1,0 +1,81 @@
+# Production-like stack for load testing and deployment rehearsal: Caddy (TLS) -> gunicorn
+# -> PostgreSQL + Redis. Not a hardened production deployment.
+#
+#   $env:DJANGO_SECRET_KEY = "<50+ random chars>"; $env:POSTGRES_PASSWORD = "<random>"
+#   docker compose up --build        # then open https://localhost
+
+x-backend-env: &backend-env
+  DEBUG: "0"
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set DJANGO_SECRET_KEY}
+  DJANGO_ALLOWED_HOSTS: localhost
+  CSRF_TRUSTED_ORIGINS: https://localhost
+  CORS_ALLOWED_ORIGINS: https://localhost
+  DATABASE_NAME: nearby
+  DATABASE_USER: nearby
+  DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+  DATABASE_HOST: db
+  REDIS_URL: redis://redis:6379/0
+  SECURE_SSL_REDIRECT: "1"
+  SECURE_HSTS_SECONDS: "3600"
+  TRUST_X_FORWARDED_PROTO: "1"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: nearby
+      POSTGRES_USER: nearby
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nearby -d nearby"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    build: ./backend
+    command: python manage.py migrate --noinput
+    environment: *backend-env
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  web:
+    build: ./backend
+    environment: *backend-env
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request as u;
+          u.urlopen(u.Request('http://127.0.0.1:8000/readyz/', headers={'Host': 'localhost'}))
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+
+  proxy:
+    image: caddy:2-alpine
+    ports:
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      web: {condition: service_healthy}
+
+volumes:
+  pgdata:
+  caddy_data:
