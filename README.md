@@ -144,6 +144,7 @@ The backend ships with a production-style runtime so it can scale horizontally b
 - **PostgreSQL connection reuse** (`DATABASE_CONN_MAX_AGE`, default 60s, with health checks). When you run many instances, put PgBouncer or your provider's pooler in front of PostgreSQL.
 - **Probes**: `/healthz/` (liveness, no dependencies) and `/readyz/` (database + cache, returns 503 when either is down). Both are exempt from the HTTPS redirect.
 - **Logs** go to stdout; set `LOG_LEVEL`.
+- **Pagination**: list endpoints (`/api/bookings/`, `/api/nearby/`, `/api/notifications/`, booking messages, offering reviews) still return a plain JSON array and keep their previous caps by default (50 or 100 items). Pass `?limit=` (1-100) and `?offset=` to page; `X-Total-Count` and `X-Next-Offset` response headers give the total and the next offset (absent on the last page). `/api/bookings/` was previously unbounded and now defaults to 100 per page. `/api/nearby/` narrows candidates with a database bounding box before the exact distance check, so results are unchanged.
 - With `TRUST_X_FORWARDED_PROTO=1`, API throttling uses the client IP from `X-Forwarded-For`; set `PROXY_COUNT` to the number of trusted proxies (default 1).
 
 Try the whole stack locally (Caddy TLS proxy, gunicorn, PostgreSQL, Redis):

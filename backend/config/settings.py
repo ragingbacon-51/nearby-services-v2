@@ -114,6 +114,8 @@ CORS_ALLOWED_ORIGINS = [
     if value
 ]
 CORS_ALLOW_CREDENTIALS = True
+# Lets browser clients (Expo web) read pagination headers on cross-origin requests.
+CORS_EXPOSE_HEADERS = ["X-Total-Count", "X-Next-Offset"]
 CSRF_TRUSTED_ORIGINS = [
     value
     for value in os.environ.get(
