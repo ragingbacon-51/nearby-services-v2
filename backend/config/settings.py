@@ -185,3 +185,6 @@ REST_FRAMEWORK = {
         "verification": "10/hour",
     },
 }
+if os.environ.get("TRUST_X_FORWARDED_PROTO") == "1":
+    # Throttle on the real client IP behind trusted proxies, not a spoofable header.
+    REST_FRAMEWORK["NUM_PROXIES"] = int(os.environ.get("PROXY_COUNT", "1"))
