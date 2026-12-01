@@ -18,7 +18,7 @@ jobs:
         working-directory: backend
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       
       - uses: actions/setup-python@v5
         with:
@@ -70,7 +70,7 @@ jobs:
           - 6379:6379
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       
       - uses: actions/setup-python@v5
         with:
@@ -103,7 +103,7 @@ jobs:
   docker-stack:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build and start the stack (Caddy, gunicorn, PostgreSQL, Redis)
         run: |
@@ -132,7 +132,7 @@ jobs:
         working-directory: mobile
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       
       - uses: actions/setup-node@v4
         with:
@@ -150,7 +150,7 @@ jobs:
       security-events: write
     
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       
       - name: Run Trivy filesystem scan
         # aquasecurity/trivy-action v0.36.0
