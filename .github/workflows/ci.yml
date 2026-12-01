@@ -96,7 +96,32 @@ jobs:
         run: |
           python manage.py check
           python manage.py makemigrations --check --dry-run
-          python manage.py test marketplace
+          python manage.py test
+
+  docker-stack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start the stack (Caddy, gunicorn, PostgreSQL, Redis)
+        run: |
+          export DJANGO_SECRET_KEY="$(openssl rand -hex 40)"
+          export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+          docker compose up -d --build
+
+      - name: Wait for readiness through the TLS proxy
+        run: |
+          for i in $(seq 1 45); do
+            if curl -fsSk https://localhost/readyz/; then echo; exit 0; fi
+            sleep 4
+          done
+          docker compose ps
+          docker compose logs --tail=80
+          exit 1
+
+      - name: Collect logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
 
   mobile:
     runs-on: ubuntu-latest

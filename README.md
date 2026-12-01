@@ -134,6 +134,26 @@ For local web development, open the app on `localhost` and use the default `http
 
 For a future HTTPS deployment, use frontend and API hostnames on the same site, configure `EXPO_PUBLIC_API_URL` to the HTTPS API, set `DEBUG=0`, provide a strong `DJANGO_SECRET_KEY` from a secret manager, and explicitly set `DJANGO_ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `REDIS_URL`, `SECURE_HSTS_SECONDS`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`, and `DATABASE_HOST` for PostgreSQL. Non-debug startup requires HTTPS redirect, a positive HSTS duration, Redis so throttling is shared across workers, and PostgreSQL; production mobile builds reject a non-HTTPS API URL. Set `TRUST_X_FORWARDED_PROTO=1` only when a trusted reverse proxy terminates TLS and overwrites `X-Forwarded-Proto`; otherwise leave it unset. Use `rediss://` for a remote Redis service. Secure cookies are enabled automatically when `DEBUG=0`. Cross-site deployments may be blocked by browser third-party cookie restrictions. These settings alone do not make the prototype production-ready.
 
+## Running at scale (containers)
+
+The backend ships with a production-style runtime so it can scale horizontally behind a load balancer:
+
+- **gunicorn** (`backend/gunicorn.conf.py`) with worker recycling; tune with `WEB_CONCURRENCY`, `GUNICORN_THREADS`, `GUNICORN_TIMEOUT`.
+- **WhiteNoise** serves compressed static files (`collectstatic` runs in the image build).
+- **Shared state in Redis**: cache, throttling counters and sessions, so any instance can serve any request. Instances hold no local state, so add or remove them freely.
+- **PostgreSQL connection reuse** (`DATABASE_CONN_MAX_AGE`, default 60s, with health checks). When you run many instances, put PgBouncer or your provider's pooler in front of PostgreSQL.
+- **Probes**: `/healthz/` (liveness, no dependencies) and `/readyz/` (database + cache, returns 503 when either is down). Both are exempt from the HTTPS redirect.
+- **Logs** go to stdout; set `LOG_LEVEL`.
+
+Try the whole stack locally (Caddy TLS proxy, gunicorn, PostgreSQL, Redis):
+
+```powershell
+$env:DJANGO_SECRET_KEY = "<50+ random characters>"; $env:POSTGRES_PASSWORD = "<random>"
+docker compose up --build            # https://localhost (self-signed certificate)
+```
+
+This is a rehearsal stack, not a hardened deployment: uploads, backups, secrets management, monitoring and load testing are still on you before real traffic.
+
 ## Categories and reviews
 
 Create an admin account with `.\.venv\Scripts\python.exe manage.py createsuperuser`, then sign in at `http://127.0.0.1:8000/admin/`. Use **Categories** to manage service types and **Offerings** to approve each provider's profession after checking relevant qualifications and licences through a suitable secure process. The prototype does not collect qualification documents. Search requires the category and offering to be active, a location, approved profession, verified phone and approved identity.
