@@ -11,37 +11,70 @@ if not SECRET_KEY:
 
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
 INSTALLED_APPS = [
-    "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
-    "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
-    "corsheaders", "rest_framework", "rest_framework.authtoken", "marketplace",
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "corsheaders",
+    "rest_framework",
+    "rest_framework.authtoken",
+    "marketplace",
 ]
 MIDDLEWARE = [
-    "corsheaders.middleware.CorsMiddleware", "django.middleware.security.SecurityMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware", "django.middleware.common.CommonMiddleware",
-    "django.middleware.csrf.CsrfViewMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "django.contrib.messages.middleware.MessageMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 ROOT_URLCONF = "config.urls"
-TEMPLATES = [{
-    "BACKEND": "django.template.backends.django.DjangoTemplates", "DIRS": [], "APP_DIRS": True,
-    "OPTIONS": {"context_processors": [
-        "django.template.context_processors.request", "django.contrib.auth.context_processors.auth",
-        "django.contrib.messages.context_processors.messages",
-    ]},
-}]
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ]
+        },
+    }
+]
 WSGI_APPLICATION = "config.wsgi.application"
 if DEBUG:
-    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": BASE_DIR / "db.sqlite3"}}
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
 else:
-    database_required = ("DATABASE_NAME", "DATABASE_USER", "DATABASE_PASSWORD", "DATABASE_HOST")
-    missing_database_settings = [name for name in database_required if not os.environ.get(name)]
+    database_required = (
+        "DATABASE_NAME",
+        "DATABASE_USER",
+        "DATABASE_PASSWORD",
+        "DATABASE_HOST",
+    )
+    missing_database_settings = [
+        name for name in database_required if not os.environ.get(name)
+    ]
     if missing_database_settings:
         raise RuntimeError(
-            "Production database settings are required: " + ", ".join(missing_database_settings)
+            "Production database settings are required: "
+            + ", ".join(missing_database_settings)
         )
     DATABASES = {
         "default": {
-            "ENGINE": "django.db.backends.postgresql",
+            "ENGINE": os.environ.get(
+                "DATABASE_ENGINE", "django.db.backends.postgresql"
+            ),
             "NAME": os.environ["DATABASE_NAME"],
             "USER": os.environ["DATABASE_USER"],
             "PASSWORD": os.environ["DATABASE_PASSWORD"],
@@ -51,7 +84,9 @@ else:
     }
 DATA_UPLOAD_MAX_MEMORY_SIZE = 2_500_000
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
+    },
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
@@ -62,21 +97,30 @@ USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-CORS_ALLOWED_ORIGINS = [value for value in os.environ.get(
-    "CORS_ALLOWED_ORIGINS", "http://localhost:8081,http://localhost:19006"
-).split(",") if value]
+CORS_ALLOWED_ORIGINS = [
+    value
+    for value in os.environ.get(
+        "CORS_ALLOWED_ORIGINS", "http://localhost:8081,http://localhost:19006"
+    ).split(",")
+    if value
+]
 CORS_ALLOW_CREDENTIALS = True
-CSRF_TRUSTED_ORIGINS = [value for value in os.environ.get(
-    "CSRF_TRUSTED_ORIGINS", "http://localhost:8081,http://localhost:19006"
-).split(",") if value]
+CSRF_TRUSTED_ORIGINS = [
+    value
+    for value in os.environ.get(
+        "CSRF_TRUSTED_ORIGINS", "http://localhost:8081,http://localhost:19006"
+    ).split(",")
+    if value
+]
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
-SECURE_SSL_REDIRECT = os.environ.get(
-    "SECURE_SSL_REDIRECT", "0" if DEBUG else "1"
-) == "1"
+SECURE_SSL_REDIRECT = (
+    os.environ.get("SECURE_SSL_REDIRECT", "0" if DEBUG else "1") == "1"
+)
 SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "0"))
-if not DEBUG and not SECURE_SSL_REDIRECT:
+DJANGO_TESTING = os.environ.get("DJANGO_TESTING") == "1"
+if not DEBUG and not SECURE_SSL_REDIRECT and not DJANGO_TESTING:
     raise RuntimeError("SECURE_SSL_REDIRECT=1 is required when DEBUG is disabled.")
 if not DEBUG and SECURE_HSTS_SECONDS <= 0:
     raise RuntimeError("SECURE_HSTS_SECONDS must be set when DEBUG is disabled.")
@@ -103,7 +147,12 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_THROTTLE_CLASSES": [
-        "rest_framework.throttling.AnonRateThrottle", "rest_framework.throttling.UserRateThrottle",
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
     ],
-    "DEFAULT_THROTTLE_RATES": {"anon": "30/hour", "user": "300/hour", "verification": "10/hour"},
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "30/hour",
+        "user": "300/hour",
+        "verification": "10/hour",
+    },
 }

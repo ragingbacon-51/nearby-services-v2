@@ -1,7 +1,8 @@
-from django.contrib import admin
 from django import forms
+from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.utils import timezone
+
 from .models import Booking, Category, InAppNotification, Offering, Profile
 
 
@@ -22,8 +23,18 @@ class OfferingAdmin(admin.ModelAdmin):
 @admin.register(Profile)
 class ProfileAdmin(admin.ModelAdmin):
     list_display = ("user", "role", "phone_verified", "identity_status")
-    readonly_fields = ("user", "role", "phone", "phone_verified", "phone_verification_id",
-                       "identity_status", "identity_session_id", "description", "latitude", "longitude")
+    readonly_fields = (
+        "user",
+        "role",
+        "phone",
+        "phone_verified",
+        "phone_verification_id",
+        "identity_status",
+        "identity_session_id",
+        "description",
+        "latitude",
+        "longitude",
+    )
 
 
 class BookingAdminForm(forms.ModelForm):
@@ -37,7 +48,9 @@ class BookingAdminForm(forms.ModelForm):
             outcome = cleaned.get("dispute_outcome")
             note = cleaned.get("dispute_resolution_note", "").strip()
             if outcome and not note:
-                self.add_error("dispute_resolution_note", "Enter an internal resolution note.")
+                self.add_error(
+                    "dispute_resolution_note", "Enter an internal resolution note."
+                )
             elif note and not outcome:
                 self.add_error("dispute_outcome", "Choose a resolution outcome.")
         return cleaned
@@ -49,18 +62,40 @@ class BookingAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     form = BookingAdminForm
     fields = (
-        "customer", "offering", "details", "address", "scheduled_for", "pricing", "price_kes",
-        "status", "created_at", "dispute_outcome", "dispute_resolution_note",
-        "dispute_resolved_at", "dispute_resolved_by",
+        "customer",
+        "offering",
+        "details",
+        "address",
+        "scheduled_for",
+        "pricing",
+        "price_kes",
+        "status",
+        "created_at",
+        "dispute_outcome",
+        "dispute_resolution_note",
+        "dispute_resolved_at",
+        "dispute_resolved_by",
     )
     readonly_fields = (
-        "customer", "offering", "details", "address", "scheduled_for", "price_kes",
-        "pricing", "status", "created_at", "dispute_resolved_at", "dispute_resolved_by",
+        "customer",
+        "offering",
+        "details",
+        "address",
+        "scheduled_for",
+        "price_kes",
+        "pricing",
+        "status",
+        "created_at",
+        "dispute_resolved_at",
+        "dispute_resolved_by",
     )
 
     def get_queryset(self, request):
         queryset = super().get_queryset(request)
-        if request.method == "POST" and request.resolver_match.url_name == "marketplace_booking_change":
+        if (
+            request.method == "POST"
+            and request.resolver_match.url_name == "marketplace_booking_change"
+        ):
             return queryset.select_for_update()
         return queryset
 
@@ -74,7 +109,9 @@ class BookingAdmin(admin.ModelAdmin):
         was_disputed = change and obj.status == Booking.Status.DISPUTED
         if was_disputed and obj.dispute_outcome:
             if not obj.dispute_resolution_note.strip():
-                raise ValidationError({"dispute_resolution_note": "Enter an internal resolution note."})
+                raise ValidationError(
+                    {"dispute_resolution_note": "Enter an internal resolution note."}
+                )
             obj.status = obj.dispute_outcome
             obj.dispute_resolved_at = timezone.now()
             obj.dispute_resolved_by = request.user
@@ -83,5 +120,8 @@ class BookingAdmin(admin.ModelAdmin):
             message = f"An administrator resolved a dispute for booking {obj.pk}."
             for recipient in (obj.customer, obj.offering.provider.user):
                 InAppNotification.objects.create(
-                    recipient=recipient, booking=obj, kind=InAppNotification.Kind.DISPUTE, message=message,
+                    recipient=recipient,
+                    booking=obj,
+                    kind=InAppNotification.Kind.DISPUTE,
+                    message=message,
                 )
