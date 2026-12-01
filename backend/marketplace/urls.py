@@ -23,7 +23,10 @@ urlpatterns = [
     path("notifications/", views.notifications),
     path("notifications/<int:notification_id>/read/", views.notification_read),
     path("bookings/<int:booking_id>/sandbox-payment/", views.sandbox_payment),
-    path("bookings/<int:booking_id>/sandbox-payment/status/", views.sandbox_payment_status),
+    path(
+        "bookings/<int:booking_id>/sandbox-payment/status/",
+        views.sandbox_payment_status,
+    ),
     path("payments/mpesa/callback/", views.mpesa_callback),
     path("verify/phone/start/", views.phone_start),
     path("verify/phone/check/", views.phone_check),

@@ -21,7 +21,9 @@ class Profile(models.Model):
         CUSTOMER = "customer", "Customer"
         PROVIDER = "provider", "Provider"
 
-    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile")
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile"
+    )
     role = models.CharField(max_length=20, choices=Role.choices)
     phone = models.CharField(max_length=16)
     phone_verified = models.BooleanField(default=False)
@@ -29,8 +31,16 @@ class Profile(models.Model):
     identity_status = models.CharField(max_length=20, default="not_started")
     identity_session_id = models.UUIDField(null=True, blank=True)
     description = models.CharField(max_length=500, blank=True)
-    latitude = models.FloatField(null=True, blank=True, validators=[MinValueValidator(-90), MaxValueValidator(90)])
-    longitude = models.FloatField(null=True, blank=True, validators=[MinValueValidator(-180), MaxValueValidator(180)])
+    latitude = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(-90), MaxValueValidator(90)],
+    )
+    longitude = models.FloatField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(-180), MaxValueValidator(180)],
+    )
 
     def __str__(self):
         return self.user.get_username()
@@ -41,19 +51,29 @@ class Offering(models.Model):
         FIXED = "fixed", "Fixed price"
         QUOTE = "quote", "Quote required"
 
-    provider = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="offerings")
-    category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="offerings")
+    provider = models.ForeignKey(
+        Profile, on_delete=models.CASCADE, related_name="offerings"
+    )
+    category = models.ForeignKey(
+        Category, on_delete=models.PROTECT, related_name="offerings"
+    )
     pricing = models.CharField(max_length=10, choices=Pricing.choices)
-    price_kes = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    price_kes = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True
+    )
     profession_verified = models.BooleanField(default=False)
     active = models.BooleanField(default=True)
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["provider", "category"], name="one_offering_per_category"),
+            models.UniqueConstraint(
+                fields=["provider", "category"], name="one_offering_per_category"
+            ),
             models.CheckConstraint(
-                condition=(Q(pricing="quote", price_kes__isnull=True) |
-                           Q(pricing="fixed", price_kes__isnull=False, price_kes__gte=1)),
+                condition=(
+                    Q(pricing="quote", price_kes__isnull=True)
+                    | Q(pricing="fixed", price_kes__isnull=False, price_kes__gte=1)
+                ),
                 name="offering_valid_price",
             ),
         ]
@@ -77,20 +97,33 @@ class Booking(models.Model):
         PAYMENT_DUE = "payment_due", "Payment due"
         CLOSED_NO_PAYMENT = "closed_no_payment", "Closed without payment"
 
-    customer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="bookings")
-    offering = models.ForeignKey(Offering, on_delete=models.PROTECT, related_name="bookings")
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="bookings"
+    )
+    offering = models.ForeignKey(
+        Offering, on_delete=models.PROTECT, related_name="bookings"
+    )
     details = models.CharField(max_length=1000)
     address = models.CharField(max_length=250)
     scheduled_for = models.DateTimeField()
-    price_kes = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    price_kes = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True
+    )
     pricing = models.CharField(max_length=10, choices=Offering.Pricing.choices)
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
     created_at = models.DateTimeField(auto_now_add=True)
-    dispute_outcome = models.CharField(max_length=20, choices=DisputeOutcome.choices, blank=True)
+    dispute_outcome = models.CharField(
+        max_length=20, choices=DisputeOutcome.choices, blank=True
+    )
     dispute_resolution_note = models.TextField(blank=True, max_length=2000)
     dispute_resolved_at = models.DateTimeField(null=True, blank=True)
     dispute_resolved_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="resolved_disputes",
     )
 
@@ -106,18 +139,28 @@ class SandboxPayment(models.Model):
         FAILED = "failed", "Sandbox payment failed"
         UNKNOWN = "unknown", "Needs investigation"
 
-    booking = models.OneToOneField(Booking, on_delete=models.PROTECT, related_name="sandbox_payment")
+    booking = models.OneToOneField(
+        Booking, on_delete=models.PROTECT, related_name="sandbox_payment"
+    )
     amount_kes = models.PositiveIntegerField()
     commission_kes = models.DecimalField(max_digits=10, decimal_places=2)
     provider_share_kes = models.DecimalField(max_digits=10, decimal_places=2)
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.SUBMITTING)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.SUBMITTING
+    )
     checkout_request_id = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
 class BookingMessage(models.Model):
-    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="messages")
-    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="booking_messages")
+    booking = models.ForeignKey(
+        Booking, on_delete=models.CASCADE, related_name="messages"
+    )
+    sender = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="booking_messages",
+    )
     body = models.TextField(max_length=2000)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -126,8 +169,12 @@ class BookingMessage(models.Model):
 
 
 class Review(models.Model):
-    booking = models.OneToOneField(Booking, on_delete=models.PROTECT, related_name="review")
-    rating = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(5)])
+    booking = models.OneToOneField(
+        Booking, on_delete=models.PROTECT, related_name="review"
+    )
+    rating = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
     comment = models.CharField(max_length=1000, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -143,10 +190,16 @@ class InAppNotification(models.Model):
         DISPUTE = "dispute", "Dispute update"
 
     recipient = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="app_notifications",
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="app_notifications",
     )
     booking = models.ForeignKey(
-        Booking, on_delete=models.CASCADE, null=True, blank=True, related_name="notifications",
+        Booking,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="notifications",
     )
     kind = models.CharField(max_length=20, choices=Kind.choices)
     message = models.CharField(max_length=255)
