@@ -2,6 +2,8 @@
 
 ![Status](https://img.shields.io/badge/status-development%20prototype-orange)
 ![License](https://img.shields.io/badge/license-MIT-blue)
+[![CI](https://github.com/ragingbacon-51/nearby-services-v2/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ragingbacon-51/nearby-services-v2/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 [![GitHub](https://img.shields.io/badge/GitHub-nearby--services--v2-black?logo=github)](https://github.com/ragingbacon-51/nearby-services-v2)
 
 A **development prototype** of a local services marketplace built with **Expo** (web, Android, iOS) and **Django**. Connect service providers with customers in your community, with phone verification, identity verification, booking management, and dispute resolution.
@@ -21,7 +23,7 @@ This is a marketplace for hyper-local services. Customers find and book provider
 ## Quick Start
 
 ### Prerequisites
-- Python 3.9+, Node.js 16+, Expo CLI
+- Python 3.10+ (Django 5.2 requirement; CI uses 3.12), Node.js 16+, Expo CLI
 - SQLite (included with Python)
 
 ### Local Development
@@ -82,7 +84,7 @@ The [privacy policy](./PRIVACY.md) and registration screen disclose the informat
 - [ ] Real M-Pesa integration (not sandbox)
 - [ ] Push/email notifications
 - [ ] Mobile app binary releases
-- [ ] Docker deployment templates
+- [x] Docker rehearsal stack (Caddy, gunicorn, PostgreSQL, Redis); a hardened deployment template is still to do
 - [ ] Transaction audit logs
 - [ ] Provider qualification document uploads
 - [ ] Admin dashboard with analytics
@@ -111,7 +113,7 @@ These settings last only for that terminal session; start `manage.py runserver` 
 Apply database migrations before starting the backend:
 
 ```powershell
-cd "C:\Users\emman\Documents\School Project\nearby-services-v2\backend"
+cd backend
 $env:DEBUG = "1"
 .\.venv\Scripts\python.exe manage.py migrate
 .\.venv\Scripts\python.exe manage.py runserver
@@ -120,7 +122,7 @@ $env:DEBUG = "1"
 In another terminal:
 
 ```powershell
-cd "C:\Users\emman\Documents\School Project\nearby-services-v2\mobile"
+cd mobile
 npm.cmd run web
 ```
 
@@ -185,9 +187,9 @@ This is not production-ready. Obtain Kenyan legal and data-protection advice; es
 ## Tests
 
 ```powershell
-cd "C:\Users\emman\Documents\School Project\nearby-services-v2\backend"
+cd backend
 $env:DEBUG = "1"
-.\.venv\Scripts\python.exe manage.py test marketplace
+.\.venv\Scripts\python.exe manage.py test
 cd "..\mobile"
 npx.cmd tsc --noEmit
 npx.cmd expo export --platform web
