@@ -8,14 +8,8 @@ from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import (
-    Booking,
-    Category,
-    InAppNotification,
-    Offering,
-    Profile,
-    SandboxPayment,
-)
+from .models import (Booking, Category, InAppNotification, Offering, Profile,
+                     SandboxPayment)
 
 User = get_user_model()
 

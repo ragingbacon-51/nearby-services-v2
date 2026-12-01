@@ -16,35 +16,21 @@ from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_POST
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import (api_view, permission_classes,
+                                       throttle_classes)
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
 from . import mpesa, verification
-from .models import (
-    Booking,
-    BookingMessage,
-    Category,
-    InAppNotification,
-    Offering,
-    Profile,
-    Review,
-    SandboxPayment,
-)
-from .serializers import (
-    BookingCreateSerializer,
-    BookingMessageSerializer,
-    BookingSerializer,
-    CategorySerializer,
-    InAppNotificationSerializer,
-    MessageCreateSerializer,
-    OfferingSerializer,
-    ProfileSerializer,
-    QuoteSerializer,
-    RegisterSerializer,
-    ReviewSerializer,
-)
+from .models import (Booking, BookingMessage, Category, InAppNotification,
+                     Offering, Profile, Review, SandboxPayment)
+from .serializers import (BookingCreateSerializer, BookingMessageSerializer,
+                          BookingSerializer, CategorySerializer,
+                          InAppNotificationSerializer, MessageCreateSerializer,
+                          OfferingSerializer, ProfileSerializer,
+                          QuoteSerializer, RegisterSerializer,
+                          ReviewSerializer)
 
 
 class VerificationThrottle(UserRateThrottle):

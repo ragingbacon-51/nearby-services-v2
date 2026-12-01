@@ -5,15 +5,8 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
 
-from .models import (
-    Booking,
-    BookingMessage,
-    Category,
-    InAppNotification,
-    Offering,
-    Profile,
-    Review,
-)
+from .models import (Booking, BookingMessage, Category, InAppNotification,
+                     Offering, Profile, Review)
 
 User = get_user_model()
 
