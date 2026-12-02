@@ -241,29 +241,20 @@ def nearby(request):
     serializer = NearbySearchSerializer(data=request.query_params)
     serializer.is_valid(raise_exception=True)
     query = serializer.validated_data
-    items = (
-        Offering.objects.filter(
-            category_id=query["category"],
-            category__active=True,
-            active=True,
-            profession_verified=True,
-            provider__role=Profile.Role.PROVIDER,
-            provider__phone_verified=True,
-            provider__identity_status="approved",
-            provider__latitude__isnull=False,
-            provider__longitude__isnull=False,
-            provider__user__is_active=True,
-            **_bounding_box_filters(
-                query["latitude"], query["longitude"], query["radius"]
-            ),
-        )
-        .select_related("provider__user", "category")
-        .annotate(
-            review_count=Count("bookings__review"),
-            average_rating=Avg("bookings__review__rating"),
-        )
-    )
-    result = []
+    items = Offering.objects.filter(
+        category_id=query["category"],
+        category__active=True,
+        active=True,
+        profession_verified=True,
+        provider__role=Profile.Role.PROVIDER,
+        provider__phone_verified=True,
+        provider__identity_status="approved",
+        provider__latitude__isnull=False,
+        provider__longitude__isnull=False,
+        provider__user__is_active=True,
+        **_bounding_box_filters(query["latitude"], query["longitude"], query["radius"]),
+    ).select_related("provider__user", "category")
+    candidates = []
     for item in items:
         lat1, lat2 = math.radians(query["latitude"]), math.radians(
             item.provider.latitude
@@ -277,34 +268,53 @@ def nearby(request):
         )
         distance = EARTH_RADIUS_KM * 2 * math.asin(min(1, math.sqrt(a)))
         if distance <= query["radius"]:
-            result.append(
-                {
-                    "id": item.pk,
-                    "provider_name": item.provider.user.get_full_name(),
-                    "category_name": item.category.name,
-                    "description": item.provider.description,
-                    "pricing": item.pricing,
-                    "price_kes": str(item.price_kes) if item.price_kes else None,
-                    "distance_km": round(distance, 1),
-                    "review_count": item.review_count,
-                    "average_rating": (
-                        round(float(item.average_rating), 1)
-                        if item.average_rating is not None
-                        else None
-                    ),
-                }
-            )
-    result.sort(key=lambda item: item["distance_km"])
-    page, headers = paginate(request, result, default_limit=100)
-    return Response(page, headers=headers)
+            candidates.append((distance, item))
+    candidates.sort(key=lambda pair: (pair[0], pair[1].pk))
+    page, headers = paginate(request, candidates, default_limit=100)
+    # Ratings are aggregated only for the offerings actually returned, not for every
+    # offering inside the search area.
+    ratings = {
+        row["booking__offering_id"]: row
+        for row in Review.objects.filter(
+            booking__offering_id__in=[item.pk for _, item in page]
+        )
+        .values("booking__offering_id")
+        .annotate(review_count=Count("id"), average_rating=Avg("rating"))
+    }
+    result = []
+    for distance, item in page:
+        rating = ratings.get(item.pk)
+        result.append(
+            {
+                "id": item.pk,
+                "provider_name": item.provider.user.get_full_name(),
+                "category_name": item.category.name,
+                "description": item.provider.description,
+                "pricing": item.pricing,
+                "price_kes": str(item.price_kes) if item.price_kes else None,
+                "distance_km": round(distance, 1),
+                "review_count": rating["review_count"] if rating else 0,
+                "average_rating": (
+                    round(float(rating["average_rating"]), 1) if rating else None
+                ),
+            }
+        )
+    return Response(result, headers=headers)
 
 
 @api_view(["GET", "POST"])
 def bookings(request):
     if request.method == "GET":
+        # Matching the provider side through their offering ids (a few rows) lets the
+        # database combine the customer and offering indexes; the OR across a join cannot.
+        own_offering_ids = list(
+            Offering.objects.filter(provider__user=request.user).values_list(
+                "pk", flat=True
+            )
+        )
         items = (
             Booking.objects.filter(
-                Q(customer=request.user) | Q(offering__provider__user=request.user)
+                Q(customer=request.user) | Q(offering_id__in=own_offering_ids)
             )
             .select_related(
                 "customer__profile",
