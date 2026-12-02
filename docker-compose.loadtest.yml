@@ -1,0 +1,43 @@
+# Load-test overlay: exposes gunicorn directly (bypassing the TLS proxy), enables
+# pg_stat_statements for query analysis, and adds a k6 runner.
+#
+#   $env:DJANGO_SECRET_KEY = "<50+ random chars>"; $env:POSTGRES_PASSWORD = "<random>"
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up -d --build db redis migrate web
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml exec db psql -U nearby -d nearby -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml exec web python manage.py shell -c "exec(open('loadtest/seed_nearby.py').read())"
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml --profile loadtest run --rm k6
+#
+# Test data only: never point this at real data.
+
+services:
+  db:
+    command: >-
+      postgres
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=all
+      -c max_connections=300
+      -c shared_buffers=1GB
+      -c effective_cache_size=3GB
+      -c work_mem=16MB
+
+  web:
+    ports:
+      - "8000:8000"
+    environment:
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-8}
+    volumes:
+      - ./loadtest:/app/loadtest
+
+  k6:
+    image: grafana/k6:latest
+    profiles: ["loadtest"]
+    depends_on:
+      web: {condition: service_healthy}
+    environment:
+      BASE_URL: http://web:8000
+      TARGET_RPS: ${TARGET_RPS:-500}
+      HOLD: ${HOLD:-3m}
+    volumes:
+      - ./loadtest:/loadtest
+    working_dir: /loadtest
+    command: run --summary-export=/loadtest/results/${RUN_NAME:-run}.json nearby.js
