@@ -87,6 +87,7 @@ else:
         }
     }
 DATA_UPLOAD_MAX_MEMORY_SIZE = 2_500_000
+SMS_NOTIFICATIONS_ENABLED = os.environ.get("SMS_NOTIFICATIONS_ENABLED") == "1"
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
