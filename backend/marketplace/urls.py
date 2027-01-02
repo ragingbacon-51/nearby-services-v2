@@ -21,6 +21,7 @@ urlpatterns = [
     path("bookings/<int:booking_id>/messages/", views.booking_messages),
     path("bookings/<int:booking_id>/review/", views.booking_review),
     path("notifications/", views.notifications),
+    path("notification-preferences/", views.notification_preferences),
     path("notifications/<int:notification_id>/read/", views.notification_read),
     path("bookings/<int:booking_id>/sandbox-payment/", views.sandbox_payment),
     path(

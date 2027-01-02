@@ -27,6 +27,8 @@ class Profile(models.Model):
     role = models.CharField(max_length=20, choices=Role.choices)
     phone = models.CharField(max_length=16)
     phone_verified = models.BooleanField(default=False)
+    booking_sms_enabled = models.BooleanField(default=False)
+    booking_sms_opted_out_at = models.DateTimeField(null=True, blank=True)
     phone_verification_id = models.CharField(max_length=100, blank=True)
     identity_status = models.CharField(max_length=20, default="not_started")
     identity_session_id = models.UUIDField(null=True, blank=True)
@@ -238,3 +240,25 @@ class InAppNotification(models.Model):
                 name="notification_recipient_idx",
             ),
         ]
+
+
+class SMSNotification(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SENDING = "sending", "Sending"
+        ACCEPTED = "accepted", "Accepted by provider"
+        FAILED = "failed", "Rejected by provider"
+        UNKNOWN = "unknown", "Outcome unknown"
+        SKIPPED = "skipped", "Skipped"
+
+    notification = models.OneToOneField(
+        InAppNotification, on_delete=models.CASCADE, related_name="sms_delivery"
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    attempted_at = models.DateTimeField(null=True, blank=True)
+    provider_id = models.CharField(max_length=100, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "id"], name="sms_status_idx")]

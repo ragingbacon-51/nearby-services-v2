@@ -17,6 +17,7 @@ type Review = { rating: number; comment: string; created_at: string };
 type BookingMessage = { id: number; sender_name: string; is_mine: boolean; body: string; created_at: string };
 type AppNotification = { id: number; booking_id: number | null; kind: string; message: string;
   created_at: string; read_at: string | null };
+type NotificationPreferences = { booking_sms_enabled: boolean; sms_available: boolean };
 type Booking = { id: number; customer_name: string; provider_name: string; category_name: string;
   details: string; address: string; scheduled_for: string; pricing: 'fixed' | 'quote';
   price_kes: string | null; status: string; contact_phone: string | null; review: Review | null; sandbox_payment: {
@@ -37,7 +38,7 @@ const privacySections = [
   },
   {
     title: 'How information is used and shared',
-    body: 'Information supports accounts, verification, search, bookings, chat, reviews, and notifications. Booking participants see booking details; verified phone numbers are shared only after confirmation. Review ratings and comments are public and do not show your name. Phone verification uses eSMS Africa; identity checks use Didit; optional M-Pesa sandbox tests use Safaricom sandbox.',
+    body: 'Information supports accounts, verification, search, bookings, chat, reviews, and notifications. Booking participants see booking details; verified phone numbers are shared only after confirmation. Review ratings and comments are public and do not show your name. Phone verification and optional booking SMS use eSMS Africa; identity checks use Didit; optional M-Pesa sandbox tests use Safaricom sandbox.',
   },
   {
     title: 'Storage and retention',
@@ -148,6 +149,7 @@ export default function App() {
   const [when, setWhen] = useState('');
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences | null>(null);
   const [openChatBookingId, setOpenChatBookingId] = useState<number | null>(null);
   const [chatMessages, setChatMessages] = useState<BookingMessage[]>([]);
   const [chatDraft, setChatDraft] = useState('');
@@ -283,7 +285,7 @@ export default function App() {
   }
   function clearLocalSession() {
     setToken(null); setProfile(null); setBookings([]); setResults([]); setOfferings([]); setSelected(null);
-    setNotifications([]); setChatMessages([]); setChatDraft(''); setOpenChatBookingId(null);
+    setNotifications([]); setNotificationPreferences(null); setChatMessages([]); setChatDraft(''); setOpenChatBookingId(null);
     setProviderReviews([]); setOpenReviewsOfferingId(null); setQuotes({}); setTestPhones({});
     setReviewRatings({}); setReviewComments({}); setDetails(''); setAddress(''); setWhen('');
     setDescription(''); setEditingOffering(null); setSearched(false);
@@ -507,6 +509,22 @@ export default function App() {
           <Text style={styles.heading}>Account</Text><Text style={styles.itemTitle}>{profile.name}</Text>
           <Text style={styles.muted}>{profile.role} · {profile.phone}</Text>
           <Button title="Privacy policy" secondary onPress={() => setPrivacyVisible(true)} />
+          <View style={styles.item}>
+            <Text style={styles.itemTitle}>Booking SMS notifications</Text>
+            <Text style={styles.muted}>Optional booking and dispute updates to your verified phone, up to 5 SMS per day. Extra SMS are skipped; in-app notifications remain available.</Text>
+            {!notificationPreferences ? <Button title="Load SMS preferences" secondary disabled={busy}
+              onPress={() => void run(async () => setNotificationPreferences(
+                await call<NotificationPreferences>('/notification-preferences/', token)))} /> : <>
+              {!notificationPreferences.sms_available && <Text style={styles.muted}>SMS delivery is not currently enabled by the operator. Your preference applies to future updates once enabled.</Text>}
+              <Text style={styles.body}>SMS preference: {notificationPreferences.booking_sms_enabled ? 'on' : 'off'}</Text>
+              <Button title={notificationPreferences.booking_sms_enabled ? 'Turn SMS off' : 'Turn SMS on'}
+                secondary disabled={busy || (!profile.phone_verified && !notificationPreferences.booking_sms_enabled)}
+                onPress={() => void run(async () => setNotificationPreferences(
+                  await call<NotificationPreferences>('/notification-preferences/', token, 'PATCH', {
+                    booking_sms_enabled: !notificationPreferences.booking_sms_enabled,
+                  })))} />
+            </>}
+          </View>
           <View style={styles.item}>
             <Text style={styles.itemTitle}>Phone: {profile.phone_verified ? 'verified' : 'not verified'}</Text>
             {!profile.phone_verified && <>

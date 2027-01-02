@@ -4,6 +4,7 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 from urllib.parse import urlparse
 
+from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth import login as django_login
 from django.contrib.auth import logout as django_logout
@@ -21,7 +22,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from . import mpesa, verification
+from . import mpesa, sms_notifications, verification
 from .models import (
     Booking,
     BookingMessage,
@@ -53,12 +54,7 @@ class VerificationThrottle(UserRateThrottle):
 
 
 def _notify(recipient, booking, kind, message):
-    InAppNotification.objects.create(
-        recipient=recipient,
-        booking=booking,
-        kind=kind,
-        message=message,
-    )
+    sms_notifications.create_notification(recipient, booking, kind, message)
 
 
 @api_view(["GET"])
@@ -143,6 +139,34 @@ def logout(request):
         )
     request.auth.delete()
     return Response(status=204)
+
+
+@api_view(["GET", "PATCH"])
+def notification_preferences(request):
+    with transaction.atomic():
+        item = Profile.objects.select_for_update().filter(user=request.user).first()
+        if item is None:
+            return Response({"detail": "Profile not found."}, status=404)
+        if request.method == "PATCH":
+            value = request.data.get("booking_sms_enabled")
+            if not isinstance(value, bool):
+                return Response(
+                    {"detail": "A boolean preference is required."}, status=400
+                )
+            if value and not item.phone_verified:
+                return Response(
+                    {"detail": "Verify your phone before enabling SMS."}, status=400
+                )
+            item.booking_sms_enabled = value
+            if not value:
+                item.booking_sms_opted_out_at = timezone.now()
+            item.save(update_fields=["booking_sms_enabled", "booking_sms_opted_out_at"])
+        return Response(
+            {
+                "booking_sms_enabled": item.booking_sms_enabled,
+                "sms_available": settings.SMS_NOTIFICATIONS_ENABLED,
+            }
+        )
 
 
 @api_view(["GET", "PATCH"])

@@ -14,7 +14,7 @@ Depending on how you use the app, it may handle:
 - **Account details**: username, first and last name, phone number, and password stored securely as a hash
 - **Provider profile details**: service description, service location coordinates, phone-verification status, identity-verification status, and session reference
 - **Booking details**: customer and provider account references, service address, job description, requested date and time, agreed price, booking status, and administrator dispute-resolution notes
-- **Booking communications**: text messages between customer and provider, in-app notification content and read status
+- **Booking communications**: text messages between customer and provider, in-app notification content and read status, optional SMS preference and delivery status
 - **Reviews**: 1–5-star rating and optional comment, displayed publicly on service listings without the reviewer's name
 - **Search coordinates**: a customer's current coordinates are sent to the backend API to search for nearby services; search coordinates are not persisted in the customer's profile by the search function
 - **Technical session information**: browser session and CSRF cookies on web, or authentication tokens stored in secure device storage on native apps
@@ -31,11 +31,11 @@ Information is used to:
 - Manage bookings and handle disputes
 - Enable direct messaging between booking participants
 - Display and manage public reviews
-- Deliver in-app notifications
+- Deliver in-app notifications and optional booking SMS updates to verified phones
 
 ## Service providers and data sharing
 
-- **Phone verification** is integrated with eSMS Africa. Your name and phone number submitted for verification are handled by eSMS Africa subject to their privacy terms.
+- **Phone verification and optional booking SMS** use eSMS Africa. Information submitted to the service, including your phone number, is handled by eSMS Africa subject to their privacy terms.
 - **Provider identity verification** uses a hosted Didit flow. Documents and personal information submitted are sent directly to Didit's platform and handled according to their privacy policy.
 - **Payment testing** (if M-Pesa sandbox is enabled) sends a test phone number and sandbox transaction details to Safaricom's sandbox service. This prototype does not process real payments.
 - **Booking messages** are visible only to the customer and provider on that specific booking.

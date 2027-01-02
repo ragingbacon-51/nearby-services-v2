@@ -63,6 +63,7 @@ Learn more: See [Run locally](#run-locally) below.
 - Providers mark work complete, and customers confirm completion or raise a dispute. Administrators can resolve disputes from the booking page in Django admin with an outcome and private note. Payment due does not mean paid.
 - Customers and providers can exchange text messages on a booking. Customers can leave one 1–5-star review after confirming completion; ratings and comments appear in search and review details.
 - Booking, message, review and dispute updates appear in an in-app inbox; messages and inbox require manual refresh.
+- Optional SMS notifications can be enabled for verified-phone users who opt in. Delivery is disabled by default.
 - Sign-in is restored using device secure storage on Android and iOS, and an HTTP-only server session on supported web deployments.
 
 ### Not built yet
@@ -70,6 +71,31 @@ Learn more: See [Run locally](#run-locally) below.
 Real M-Pesa collection and payouts, transaction fees, push/email notifications and administrator-created provider accounts are later stages. Sandbox checkout does not collect real money or mark bookings as paid. Chat is text-only and notifications are in-app only. Do not use this prototype for real bookings. Accounts, bookings and categories from the previous prototype are not imported.
 
 Administrators resolve disputes from a booking's change page in Django admin. Choose **Payment due** or **Closed without payment** and enter an internal note. Both parties receive an in-app update; no payment is initiated or recorded as paid.
+
+### Optional booking SMS notifications
+
+The optional eSMS Africa integration sends generic booking and dispute updates to
+verified phones only when a user opts in. It does not send chat messages or review
+notifications. It attempts at most five SMS per user per Nairobi calendar day;
+additional updates and pending updates from an earlier day are skipped. Opting out
+stops pending messages, but cannot recall a send already in progress. In-app
+notifications are unaffected.
+
+Delivery is disabled unless `SMS_NOTIFICATIONS_ENABLED=1` is set in the backend
+environment. Set `ESMS_SMS_API_KEY` from a secret manager and optionally set the
+approved `ESMS_SMS_SENDER_ID`. The SMS API key is separate from the Verify API key.
+Development (`DEBUG=1`) requires an `esms_test_` key. Non-debug deployments accept
+test keys for staging or live keys for delivery. Never commit or share keys.
+Enabling live delivery can incur charges.
+
+No background scheduler is included. Configure an operator-controlled scheduled job
+to run `python manage.py send_sms_notifications` using the same database and
+environment. Monitor pending, failed, unknown, and sending records in Django admin.
+Provider acceptance is not proof of delivery. Network errors or interrupted sends
+can have an unknown outcome and are not retried automatically: investigate with the
+provider before taking action. Do not run live sends until sandbox testing, vendor
+agreements, consent, privacy review, spending controls, and deployment monitoring are
+complete. Real payment notifications are not yet implemented.
 
 ## Security & Privacy
 

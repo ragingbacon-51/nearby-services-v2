@@ -1,12 +1,21 @@
 import math
 import random
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from decimal import Decimal
+from threading import Barrier
 from unittest.mock import Mock, patch
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth import get_user_model
-from django.test import Client, TestCase, override_settings
+from django.db import close_old_connections
+from django.test import (
+    Client,
+    TestCase,
+    TransactionTestCase,
+    override_settings,
+    skipUnlessDBFeature,
+)
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -19,9 +28,239 @@ from .models import (
     Profile,
     Review,
     SandboxPayment,
+    SMSNotification,
 )
 
 User = get_user_model()
+
+
+@override_settings(DEBUG=True, SMS_NOTIFICATIONS_ENABLED=True)
+class SMSNotificationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="sms-user", password="test-password"
+        )
+        self.profile = Profile.objects.create(
+            user=self.user, role="customer", phone="+254712345678", phone_verified=True
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+
+    def notify(self, kind=InAppNotification.Kind.BOOKING):
+        from .sms_notifications import create_notification
+
+        return create_notification(self.user, None, kind, "An update")
+
+    def test_preference_requires_authentication_and_verified_phone(self):
+        self.client.force_authenticate(user=None)
+        self.assertIn(
+            self.client.get("/api/notification-preferences/").status_code, (401, 403)
+        )
+        self.client.force_authenticate(self.user)
+        self.profile.phone_verified = False
+        self.profile.save(update_fields=["phone_verified"])
+        response = self.client.patch(
+            "/api/notification-preferences/",
+            {"booking_sms_enabled": True},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.profile.refresh_from_db()
+        self.assertFalse(self.profile.booking_sms_enabled)
+
+        self.profile.phone_verified = True
+        self.profile.save(update_fields=["phone_verified"])
+        response = self.client.patch(
+            "/api/notification-preferences/",
+            {"booking_sms_enabled": True},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["booking_sms_enabled"])
+
+    def test_only_opted_in_booking_or_dispute_events_are_queued(self):
+        self.notify()
+        self.assertFalse(SMSNotification.objects.exists())
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        self.notify(InAppNotification.Kind.MESSAGE)
+        self.notify(InAppNotification.Kind.REVIEW)
+        self.notify(InAppNotification.Kind.BOOKING)
+        self.notify(InAppNotification.Kind.DISPUTE)
+        self.assertEqual(SMSNotification.objects.count(), 2)
+
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_test_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_daily_limit_skips_extra_sms(self, post):
+        from .sms_notifications import send_pending
+
+        post.return_value = Mock(
+            status_code=200, ok=True, json=Mock(return_value={"id": "test-id"})
+        )
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        for _ in range(7):
+            self.notify()
+        send_pending(20)
+        self.assertEqual(post.call_count, 5)
+        self.assertEqual(SMSNotification.objects.filter(status="accepted").count(), 5)
+        self.assertEqual(SMSNotification.objects.filter(status="skipped").count(), 2)
+
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_test_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_opt_out_cancels_pending_delivery(self, post):
+        from .sms_notifications import send_pending
+
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        self.notify()
+        self.profile.booking_sms_enabled = False
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        send_pending(1)
+        post.assert_not_called()
+        self.assertEqual(SMSNotification.objects.get().status, "skipped")
+
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_test_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_timeout_is_not_retried_automatically(self, post):
+        import requests
+
+        from .sms_notifications import send_pending
+
+        post.side_effect = requests.Timeout()
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        self.notify()
+        send_pending(1)
+        send_pending(1)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(SMSNotification.objects.get().status, "unknown")
+
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_test_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_opt_out_then_in_does_not_restore_pending_sms(self, post):
+        from .sms_notifications import send_pending
+
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        self.notify()
+        for enabled in (False, True):
+            response = self.client.patch(
+                "/api/notification-preferences/",
+                {"booking_sms_enabled": enabled},
+                format="json",
+            )
+            self.assertEqual(response.status_code, 200)
+        send_pending(1)
+        post.assert_not_called()
+        self.assertEqual(SMSNotification.objects.get().status, "skipped")
+
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_test_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_old_pending_sms_is_skipped(self, post):
+        from .sms_notifications import send_pending
+
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        notification = self.notify()
+        InAppNotification.objects.filter(pk=notification.pk).update(
+            created_at=timezone.now() - timedelta(days=1)
+        )
+        send_pending(1)
+        post.assert_not_called()
+        self.assertEqual(SMSNotification.objects.get().status, "skipped")
+
+    @override_settings(SMS_NOTIFICATIONS_ENABLED=False)
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_disabled_sms_neither_queues_nor_sends(self, post):
+        from .sms_notifications import send_pending
+
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        self.notify()
+        self.assertFalse(SMSNotification.objects.exists())
+        with self.assertRaisesMessage(ValueError, "disabled"):
+            send_pending(1)
+        post.assert_not_called()
+
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_live_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_debug_rejects_live_sms_key(self, post):
+        from .sms_notifications import send_pending
+
+        with self.assertRaisesMessage(ValueError, "current environment"):
+            send_pending(1)
+        post.assert_not_called()
+
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_test_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_unparseable_provider_response_is_unknown(self, post):
+        from .sms_notifications import send_pending
+
+        post.return_value = Mock(
+            status_code=200, ok=True, json=Mock(side_effect=ValueError())
+        )
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        self.notify()
+        send_pending(1)
+        self.assertEqual(SMSNotification.objects.get().status, "unknown")
+
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_test_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_provider_rejection_is_recorded(self, post):
+        from .sms_notifications import send_pending
+
+        post.return_value = Mock(status_code=400, ok=False)
+        self.profile.booking_sms_enabled = True
+        self.profile.save(update_fields=["booking_sms_enabled"])
+        self.notify()
+        send_pending(1)
+        send_pending(1)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(SMSNotification.objects.get().status, "failed")
+
+
+@override_settings(DEBUG=True, SMS_NOTIFICATIONS_ENABLED=True)
+class SMSConcurrencyTests(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update_skip_locked")
+    @patch.dict("os.environ", {"ESMS_SMS_API_KEY": "esms_test_example"})
+    @patch("marketplace.sms_notifications.requests.post")
+    def test_concurrent_workers_respect_daily_limit(self, post):
+        from .sms_notifications import create_notification, send_pending
+
+        user = User.objects.create_user(
+            username="concurrent-sms", password="test-password"
+        )
+        Profile.objects.create(
+            user=user,
+            role="customer",
+            phone="+254712345678",
+            phone_verified=True,
+            booking_sms_enabled=True,
+        )
+        for _ in range(7):
+            create_notification(user, None, InAppNotification.Kind.BOOKING, "An update")
+        post.return_value = Mock(
+            status_code=200, ok=True, json=Mock(return_value={"id": "test-id"})
+        )
+        barrier = Barrier(7)
+
+        def worker():
+            close_old_connections()
+            try:
+                barrier.wait(timeout=20)
+                send_pending(1)
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=7) as executor:
+            futures = [executor.submit(worker) for _ in range(7)]
+            for future in futures:
+                future.result(timeout=30)
+        self.assertEqual(post.call_count, 5)
+        self.assertEqual(SMSNotification.objects.filter(status="accepted").count(), 5)
+        self.assertEqual(SMSNotification.objects.filter(status="skipped").count(), 2)
 
 
 class MarketplaceTests(TestCase):

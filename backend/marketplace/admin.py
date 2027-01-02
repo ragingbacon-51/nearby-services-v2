@@ -3,7 +3,31 @@ from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-from .models import Booking, Category, InAppNotification, Offering, Profile
+from . import sms_notifications
+from .models import (
+    Booking,
+    Category,
+    InAppNotification,
+    Offering,
+    Profile,
+    SMSNotification,
+)
+
+
+@admin.register(SMSNotification)
+class SMSNotificationAdmin(admin.ModelAdmin):
+    list_display = ("id", "status", "attempted_at")
+    list_filter = ("status",)
+    readonly_fields = ("notification", "status", "attempted_at", "provider_id")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Category)
@@ -28,6 +52,8 @@ class ProfileAdmin(admin.ModelAdmin):
         "role",
         "phone",
         "phone_verified",
+        "booking_sms_enabled",
+        "booking_sms_opted_out_at",
         "phone_verification_id",
         "identity_status",
         "identity_session_id",
@@ -119,7 +145,7 @@ class BookingAdmin(admin.ModelAdmin):
         if was_disputed and obj.status != Booking.Status.DISPUTED:
             message = f"An administrator resolved a dispute for booking {obj.pk}."
             for recipient in (obj.customer, obj.offering.provider.user):
-                InAppNotification.objects.create(
+                sms_notifications.create_notification(
                     recipient=recipient,
                     booking=obj,
                     kind=InAppNotification.Kind.DISPUTE,
