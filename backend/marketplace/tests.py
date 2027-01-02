@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections
+from django.db import connections
 from django.test import (
     Client,
     TestCase,
@@ -247,12 +247,11 @@ class SMSConcurrencyTests(TransactionTestCase):
         barrier = Barrier(7)
 
         def worker():
-            close_old_connections()
             try:
                 barrier.wait(timeout=20)
                 send_pending(1)
             finally:
-                close_old_connections()
+                connections.close_all()
 
         with ThreadPoolExecutor(max_workers=7) as executor:
             futures = [executor.submit(worker) for _ in range(7)]
