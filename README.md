@@ -21,7 +21,7 @@ This is a marketplace for hyper-local services. Customers find and book provider
 ## Quick Start
 
 ### Prerequisites
-- Python 3.9+, Node.js 16+, Expo CLI
+- Python 3.9+, Node.js 22.13+ on the Node 22 LTS line (or another Expo-supported version), Expo CLI
 - SQLite (included with Python)
 
 ### Local Development
